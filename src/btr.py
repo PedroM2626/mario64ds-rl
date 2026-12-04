@@ -10,6 +10,8 @@ This is an independent implementation from the paper's description, not the auth
 from __future__ import annotations
 
 import math
+import os
+import shutil
 
 import numpy as np
 import torch
@@ -270,3 +272,58 @@ def checkpoint_actions(path):
     """Number of actions of a saved agent (its advantage head)."""
     d = torch.load(path, map_location="cpu")
     return int(d["net"]["adv.2.w_mu"].shape[0])
+
+
+_BUFFER_ARRAYS = ("frames", "actions", "rewards", "dones", "ep_start", "tabs", "prio", "pos", "_start")
+
+
+def save_training_state(path, agent, buf, meta):
+    """Everything needed to go on with the SAME training after a stop: networks, optimiser, update counter, the replay
+    buffer and `meta` (counters and logs of the training loop). Written to a temporary directory and swapped in, so an
+    interrupted write leaves the previous state usable."""
+    tmp, old = path + ".tmp", path + ".old"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    for name in _BUFFER_ARRAYS:
+        np.save(os.path.join(tmp, name + ".npy"), getattr(buf, name))
+    torch.save({"net": agent.net.state_dict(), "target": agent.target.state_dict(), "opt": agent.opt.state_dict(),
+                "updates": agent.updates, "n_actions": agent.n_actions, "max_prio": buf.max_prio,
+                "shape": (buf.E, buf.C), "meta": meta}, os.path.join(tmp, "agent.pt"))
+    shutil.rmtree(old, ignore_errors=True)
+    if os.path.isdir(path):
+        os.rename(path, old)
+    os.rename(tmp, path)
+    shutil.rmtree(old, ignore_errors=True)
+
+
+def training_state_dir(path):
+    """The directory holding a complete state (the previous one if a swap was interrupted), or None."""
+    for d in (path, path + ".old"):
+        if os.path.isfile(os.path.join(d, "agent.pt")):
+            return d
+    return None
+
+
+def load_training_state(path, agent, buf):
+    """Restore a state written by save_training_state into `agent` and `buf`; returns its `meta`. The environments start
+    new episodes after a stop, so the last n stored steps of each environment (whose returns would run into the new
+    episodes) are no longer sampled and the next step of each environment starts a new episode in the buffer."""
+    d = training_state_dir(path)
+    if d is None:
+        raise FileNotFoundError(f"no training state in {path}")
+    st = torch.load(os.path.join(d, "agent.pt"), map_location=agent.dev, weights_only=False)
+    if tuple(st["shape"]) != (buf.E, buf.C) or st["n_actions"] != agent.n_actions:
+        raise ValueError(f"state is for buffer {st['shape']} and {st['n_actions']} actions, not {(buf.E, buf.C)} and {agent.n_actions}")
+    agent.net.load_state_dict(st["net"])
+    agent.target.load_state_dict(st["target"])
+    agent.opt.load_state_dict(st["opt"])
+    agent.updates = int(st["updates"])
+    for name in _BUFFER_ARRAYS:
+        getattr(buf, name)[...] = np.load(os.path.join(d, name + ".npy"))
+    buf.max_prio = float(st["max_prio"])
+    for e in range(buf.E):
+        end = int(buf.pos[e])
+        for t in range(max(0, end - buf.n), end):
+            buf.tabs[e, t % buf.C] = -1
+        buf._start[e] = end
+    return st["meta"]

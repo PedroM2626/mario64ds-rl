@@ -109,12 +109,18 @@ def main():
     ap.add_argument("--burst-min", type=int, default=4)
     ap.add_argument("--burst-max", type=int, default=12)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--state-dir", default="",
+                    help="keep the complete training state (networks, optimiser, replay buffer, counters) here: if it holds one, "
+                         "training goes on from it (--resume is then ignored); it is written every --state-every steps, at the end "
+                         "and when --pause-file appears")
+    ap.add_argument("--state-every", type=int, default=0, help="with --state-dir: steps between writes of the state (0 = only on pause and at the end)")
+    ap.add_argument("--pause-file", default="", help="with --state-dir: when this file exists, write the state and exit with code 3")
     ap.add_argument("--device", default="cuda")
     args = ap.parse_args()
 
     from stable_baselines3.common.vec_env import SubprocVecEnv
 
-    from src.btr import BTRAgent, PrioritizedStepBuffer
+    from src.btr import BTRAgent, PrioritizedStepBuffer, load_training_state, save_training_state, training_state_dir
 
     tracks = [t.strip() for t in args.tracks.split(",") if t.strip()]
     names = [t for t in tracks for _ in range(args.envs_per_track)]
@@ -136,7 +142,9 @@ def main():
     n_old_actions = 10 if n_actions > 10 and args.action_set == "ref13" else n_actions   # ref13 extends ref10
     agent = BTRAgent(int(vec.action_space.n), device=args.device, lr=args.lr, gamma=args.gamma,
                      n_step=args.n_step)
-    if args.resume:
+    state_dir = os.path.join(ROOT_DIR, args.state_dir) if args.state_dir else ""
+    resuming = bool(state_dir) and training_state_dir(state_dir) is not None
+    if args.resume and not resuming:
         from src.env import ACTION_SET_EXTENDS
         ext = ACTION_SET_EXTENDS.get(args.action_set)
         agent.load(args.resume, sources=ext[1] if ext else None)
@@ -153,15 +161,42 @@ def main():
     if os.path.getsize(log_path) == 0:
         writer.writerow(["steps", "minutes", "updates", "loss"] + [f"{t}_coins" for t in tracks] +
                         [f"{t}_len" for t in tracks] + [f"{t}_route_s" for t in routed] +
-                        (["new_action_frac", "policy_new_action_frac", "forced_frac"] if n_old_actions < n_actions else []))
+                        (["new_action_frac", "policy_new_action_frac", "forced_frac"] if n_old_actions < n_actions else []) +
+                        (["stars"] if routed else []))
     t0, step, next_log, next_ckpt, loss = time.time(), 0, args.log_every, args.ckpt_every, float("nan")
     burst_left, burst_act = np.zeros(E, int), np.zeros(E, int)
     from_start = np.zeros(E, bool)                             # env i is in an episode that began at a start-state savestate
     forced_cnt = 0                                             # decisions replaced by a burst action
     pol_new = 0                                                # new actions chosen by the policy itself (before bursts)
     new_cnt = all_cnt = 0                                      # decisions that used an action beyond ref10's ten
+    stars = 0                                                  # training episodes that ended in the star since the last log row
+    elapsed_before, next_state, restarts = 0.0, args.state_every, 0
+    if resuming:
+        meta = load_training_state(state_dir, agent, buf)
+        step, next_log, next_ckpt, loss = meta["step"], meta["next_log"], meta["next_ckpt"], meta["loss"]
+        next_state, elapsed_before, restarts = meta["next_state"], meta["minutes"], meta["restarts"] + 1
+        for t in tracks:
+            recent[t].extend(meta["recent"][t])
+        np.random.set_state(meta["np_rng"])
+        t0 = time.time() - elapsed_before * 60
+        print(f"resumed the training state at step {step} ({elapsed_before:.1f} training minutes, restart {restarts}, "
+              f"replay {len(buf)} steps)", flush=True)
+    started = time.time()
+
+    def write_state():
+        save_training_state(state_dir, agent, buf, {
+            "step": step, "next_log": next_log, "next_ckpt": next_ckpt, "next_state": next_state, "loss": loss,
+            "minutes": (time.time() - t0) / 60, "restarts": restarts, "recent": {t: list(recent[t]) for t in tracks},
+            "np_rng": np.random.get_state()})
+        print(f"training state written at step {step}", flush=True)
+
     while step < args.steps:
-        if args.max_minutes and time.time() - t0 > args.max_minutes * 60:
+        if state_dir and args.pause_file and os.path.exists(os.path.join(ROOT_DIR, args.pause_file)):
+            write_state()
+            vec.close()
+            print("paused")
+            sys.exit(3)
+        if args.max_minutes and time.time() - started > args.max_minutes * 60:
             break
         batch_stacks = np.stack([np.stack(list(s)) for s in stacks])           # (E, 4, 84, 84)
         actions = agent.act(batch_stacks, noisy=True)
@@ -188,6 +223,9 @@ def main():
         ep_len += 1
         for i in range(E):
             if dones[i]:
+                if infos[i].get("success") and names[i] == "ds8":
+                    stars += 1
+                    print(f"STAR in a training episode at step {step} (env {i}, {int(ep_len[i])} decisions)", flush=True)
                 recent[names[i]].append((ep_ret[i], ep_len[i], infos[i].get("route_progress") or 0.0))
                 ep_ret[i], ep_len[i] = 0.0, 0
                 burst_left[i] = 0
@@ -212,17 +250,25 @@ def main():
                 row.append(round(pol_new / max(all_cnt, 1), 4))
                 row.append(round(forced_cnt / max(all_cnt, 1), 4))
                 new_cnt = all_cnt = pol_new = forced_cnt = 0
+            if routed:
+                row.append(stars)
+                stars = 0
             writer.writerow(row)
             log.flush()
             print("steps {} | {} min | loss {} | coins {} | decisions {}".format(
                 row[0], row[1], row[3], dict(zip(tracks, row[4:4 + len(tracks)])),
                 dict(zip(tracks, row[4 + len(tracks):4 + 2 * len(tracks)]))) +
                 ("" if not routed else " | route arc length {}".format(row[4 + 2 * len(tracks):4 + 2 * len(tracks) + len(routed)])) +
-                ("" if n_old_actions >= n_actions else " | new-action share {} (policy {}, forced {})".format(row[-3], row[-2], row[-1])), flush=True)
+                ("" if n_old_actions >= n_actions else " | new-action share {} (policy {}, forced {})".format(*row[4 + 2 * len(tracks) + len(routed):4 + 2 * len(tracks) + len(routed) + 3])), flush=True)
         if step >= next_ckpt:
             next_ckpt += args.ckpt_every
             agent.save(os.path.join(out, f"step_{step}.pt"))
+        if state_dir and args.state_every and step >= next_state:
+            next_state += args.state_every
+            write_state()
     agent.save(os.path.join(out, "final.pt"))
+    if state_dir:
+        write_state()
     vec.close()
     print("Training complete")
 

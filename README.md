@@ -510,6 +510,12 @@ python scripts/record_ttc_composite.py --single models/btr_ttc_single/final.pt -
 
 One training line per round and one run of each; the 40-episode numbers are rough. The single network was distilled from rollouts of the networks above and is evaluated from the same fixed start.
 
+### One continuous training from `s9`, without checkpoint selection (started 2026-12-03)
+
+**Question (from the user).** Can a single training run finish the stage? The blocks after `s9` did not test this: `s10`-`s20` each restarted from the same `s9` step 750,000 with an empty replay and a new optimiser, and the checkpoint selection meant that no lineage that got worse was ever continued.
+
+**Setup.** One run, `btr_ttc_s9_cont`, from the weights of `btr_ttc_s9/step_750000` with the standard recipe (15 envs, `ref10`, +1 per waypoint, +100 star, horizon 5,000, stall 600, fall cutoff 1,500, lr 5e-5, 30,000,000-step budget). No selection: it never goes back to an earlier checkpoint. The replay buffer and optimiser could not be taken from the `s9` block (they were not saved), so the run starts once with an empty replay, like every block did, and then never again: the trainer now keeps its complete state (`--state-dir`, networks, optimiser, replay, counters; `src/btr.py: save_training_state`, test in `tests/test_btr.py`), written every 250,000 steps, so a stop goes on with the same training (the environments start new episodes). Every 120 training minutes (a "block") all new checkpoints are probed (5 episodes from the normal start, horizon 5,000) while the training goes on; training episodes that end in the star are counted in the CSV (`stars`). The success rule is the corrected one (course exit). If the Mario Galaxy training of the same machine starts, the run saves its state and waits (local driver `scratch/ttc_cont_driver.py`).
+
 ### Deterministic evaluation (2026-11-11)
 
 Earlier versions of this README said the emulator is not deterministic. That was an assumption and it is wrong for the part that was tested: replaying 500 fixed random actions from the `ds8` savestate three times in the same process gave identical positions at every decision (`scratch/det_test.py`, local; only that 500-decision case was checked). The variation between greedy episodes comes from the policy: `BTRAgent.act` draws 16 random IQN quantile levels at every decision, even with `noisy=False`.

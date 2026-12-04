@@ -149,3 +149,39 @@ def test_extension_needs_sources(tmp_path):
     BTRAgent(10, device="cpu").save(str(tmp_path / "o.pt"))
     with pytest.raises(ValueError):
         BTRAgent(13, device="cpu").load(str(tmp_path / "o.pt"))
+
+
+def test_training_state_roundtrip_keeps_replay_and_optimizer_and_does_not_bridge_the_stop(tmp_path):
+    from src.btr import BTRAgent, PrioritizedStepBuffer, load_training_state, save_training_state
+
+    def build():
+        return BTRAgent(10, device="cpu"), PrioritizedStepBuffer(2, 40, n_step=3, gamma=0.99)
+
+    agent, buf = build()
+    rng = np.random.default_rng(0)
+    for t in range(30):
+        buf.add(rng.integers(0, 255, (2, 84, 84), dtype=np.uint8), np.array([1, 2]), np.array([1.0, 0.0]),
+                np.array([False, False]))
+    b = buf.sample(4, 0.4)
+    agent.learn(b)                                                     # gives the optimiser a state
+    path = str(tmp_path / "state")
+    save_training_state(path, agent, buf, {"step": 60})
+    agent2, buf2 = build()
+    assert load_training_state(path, agent2, buf2) == {"step": 60}
+    assert agent2.updates == agent.updates
+    assert agent2.opt.state_dict()["state"], "optimiser state restored"
+    for k, v in agent.net.state_dict().items():
+        assert torch.equal(v, agent2.net.state_dict()[k])
+    np.testing.assert_array_equal(buf2.frames, buf.frames)
+    np.testing.assert_array_equal(buf2.pos, buf.pos)
+    # the last n steps before the stop are not sampled and the next step starts a new episode
+    assert (buf2._start == buf2.pos).all()
+    for t in range(10):
+        buf2.add(rng.integers(0, 255, (2, 84, 84), dtype=np.uint8), np.array([3, 4]), np.array([0.0, 0.0]),
+                 np.array([False, False]))
+    valid = buf2._valid()
+    tabs = buf2.tabs[valid]
+    assert not ((tabs >= 27) & (tabs < 30)).any()
+    assert ((tabs >= 30).any()) and ((tabs < 27).any())
+    st = buf2._stack_at(0, 30)
+    assert (st[:3] == 0).all(), "frames before the restart do not enter the new episode's stacks"
