@@ -521,6 +521,7 @@ One training line per round and one run of each; the 40-episode numbers are roug
 | Block (training minutes, up to step) | Waypoints by checkpoint (5 episodes; deaths) | Mean route arc of training episodes | Star episodes (training / probes) |
 |---|---|---|---|
 | 1 (0-120, 920,010) | 250k: 252, 254, 254, 297, 299 (2 died); 500k: 293-297 (0); 750k: 199, 298, 298, 335, 335 (1) | 36,857 (21,267-45,020) | 0 / 0 |
+| 2 (120-240, 1,880,010) | 1M: 298, 335, 336, 337, 339 (2 died); 1.25M: 339 in all 5 (3); 1.5M: 164, 299, 299, 299, 303 (3); 1.75M: 339 in all 5 (2) | 44,007 (36,106-47,750) | 0 / 0 |
 
 ### Deterministic evaluation (2026-11-11)
 
