@@ -1,0 +1,56 @@
+{
+ "model": "models/btr_ttc_s9_cont/step_8500005.pt",
+ "track": "ds8",
+ "rows": [
+  {
+   "episode": 0,
+   "start_y": -4710.0,
+   "max_y": 2319.3,
+   "final_y": 1039.6,
+   "route_s": 29358.6,
+   "coins": 1,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 1,
+   "start_y": -4710.0,
+   "max_y": 2223.8,
+   "final_y": -970.0,
+   "route_s": 29335.3,
+   "coins": 1,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 2,
+   "start_y": -4710.0,
+   "max_y": 2187.1,
+   "final_y": 1199.6,
+   "route_s": 29549.2,
+   "coins": 1,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 3,
+   "start_y": -4710.0,
+   "max_y": 2597.7,
+   "final_y": 1199.6,
+   "route_s": 30134.6,
+   "coins": 1,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 4,
+   "start_y": -4710.0,
+   "max_y": 2356.8,
+   "final_y": 1450.8,
+   "route_s": 29358.6,
+   "coins": 1,
+   "decisions": 5000,
+   "end": "horizon"
+  }
+ ]
+}

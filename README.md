@@ -518,6 +518,8 @@ One training line per round and one run of each; the 40-episode numbers are roug
 
 **Limit (decided by the user on 2026-12-04, at 6.9M steps).** After block 6 the run was stable at about waypoint 177. At that point the training episodes all ended in almost the same place (standard deviation of the route arc 24 units between 6M and 6.9M steps, mean loss 0.009), the replay (the last 400,000 steps) held no experience beyond that point, and the noisy layers changed the greedy action in only 0.4-1.3% of states (measured on frames of earlier composite rollouts, in this run and in the parent alike). The run goes on to 10,000,000 steps and stops there if the mean route arc of the last 500,000 steps is still 27,000 or less (local script `scratch/ttc_cont_limit.py`).
 
+**Outcome (stopped by the user on 2026-12-04 at 8,869,080 steps, before the 10M limit, after about 17.8 hours of training).** No episode ended in the star, in training or in the probes. The best the continuous run reached was waypoint 340 (blocks 3 and 4), below the 344-348 of its parent. It collapsed after about 4.38M steps (down to 34-36 waypoints at 4.75M), came back slowly to 203-210 at 8.25-8.5M, and was falling again when stopped (median 24 on the weights at the stop). So, in this one run with this recipe, training on without selection did not finish the stage and lost what the parent knew. This is one run and one seed: it does not show that no longer run or other recipe could do it. The complete training state is kept locally (`models/btr_ttc_s9_cont/state`, 2.7 GB, not in the repository), so this same run can be resumed.
+
 **Results by block** (probes from the normal start, 5 episodes per checkpoint, random quantile levels; the parent `s9` step 750,000 scored 344-348; files `results/ttc_probe_btr_ttc_s9_cont_*.json` and `results/btr_ttc_s9_cont_train.csv`):
 
 | Block (training minutes, up to step) | Waypoints by checkpoint (5 episodes; deaths) | Mean route arc of training episodes | Star episodes (training / probes) |
@@ -530,6 +532,7 @@ One training line per round and one run of each; the 40-episode numbers are roug
 | 6 (600-720, 6,000,000) | 5.25M: 174-179 (1 died); 5.5M: 176-178 (0); 5.75M: 176-178 (0); 6M: 176-178 (2) | 24,567 (13,054-25,605), flat at about 25,600 | 0 / 0 |
 | 7 (720-840, 7,020,000) | 6.25M: 176-178 (2 died); 6.5M: 179-180 (3); 6.75M: 176-178 (0); 7M: 181-182 (2) | 25,622 (25,532-26,134) | 0 / 0 |
 | 8 (840-960, 8,000,010) | 7.25M: 182 in all 5 (0 died); 7.5M: 185 in all 5 (0); 7.75M: 182-183 (0); 8M: 182 x4, 199 (0) | 26,329 (22,528-27,561) | 0 / 0 |
+| 9, partial (960-1,067, stopped at 8,869,080) | 8.25M: 203-209 (4 died); 8.5M: 203-210 (0); 8.75M: 189 x4, 204 (0); 8.87M (at the stop): 24, 24, 24, 25, 210 (1) | 26,103 (15,134-28,484) | 0 / 0 |
 
 ### Deterministic evaluation (2026-11-11)
 
