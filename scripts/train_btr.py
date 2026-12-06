@@ -35,12 +35,14 @@ TTC_ROUTE = "config/routes/ttc_human_v1.json"
 
 def ref_env_kwargs(track, respawn_jump=2000.0, ds3_fall_speed=140.0, goal_reward=0.0, action_set="ref10",
                    waypoint_reward=1.0, ttc_star_reward=100.0, stall_steps=0, fall_drop=0.0, start_states=None,
-                   full_start_prob=1.0, start_stall_steps=0, route_mode="waypoint"):
+                   full_start_prob=1.0, start_stall_steps=0, route_mode="waypoint",
+                   explore_bonus=0.0, explore_cell=200.0, noop_max=0):
     """Mario64DSEnv settings of the coin-only agent (everything but the coin counter pays nothing, unless
     goal_reward > 0: a one-time reward when the episode ends in the finish region)."""
     kw = dict(action_set=action_set, death_penalty=0.0, step_penalty=0.0, flow_weight=0.0,
               dist_reward_enabled=False, goal_reward=goal_reward, star_reward=0.0, ram_coin_reward=1.0,
-              use_ram_death=True, black_screen_death=False, respawn_jump=respawn_jump)
+              use_ram_death=True, black_screen_death=False, respawn_jump=respawn_jump,
+              explore_bonus=explore_bonus, explore_cell=explore_cell, noop_max=noop_max)
     if track == "ds3":
         kw.update(fall_speed=ds3_fall_speed, fall_steps=15)
     if track == "ds8":
@@ -109,6 +111,25 @@ def main():
     ap.add_argument("--burst-min", type=int, default=4)
     ap.add_argument("--burst-max", type=int, default=12)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--layernorm", action="store_true",
+                    help="enable LayerNorm after the encoder projection and inside the dueling IQN heads (plasticity stability)")
+    ap.add_argument("--sigma-min", type=float, default=0.0,
+                    help="minimum NoisyLinear sigma scale (|w_sigma| >= sigma_min / sqrt(fan_in)) to prevent exploration collapse (0 = off)")
+    ap.add_argument("--eps-floor", type=float, default=0.0,
+                    help="minimum uniform random action probability during training (0 = off)")
+    ap.add_argument("--reset-every", type=int, default=0,
+                    help="gradient updates between Shrink-and-Perturb soft parameter resets (0 = off)")
+    ap.add_argument("--reset-shrink", type=float, default=0.8, help="shrink factor for Shrink-and-Perturb resets")
+    ap.add_argument("--reset-perturb", type=float, default=0.2, help="perturb factor for Shrink-and-Perturb resets")
+    ap.add_argument("--reset-head-only", action="store_true", help="apply Shrink-and-Perturb only to the IQN heads (keep CNN encoder)")
+    ap.add_argument("--explore-bonus", type=float, default=0.0,
+                    help="count-based 3D voxel visitation bonus explore_bonus / sqrt(N(cell)) during training (0 = off)")
+    ap.add_argument("--explore-cell", type=float, default=200.0,
+                    help="3D voxel side length (RAM units) for --explore-bonus")
+    ap.add_argument("--noop-max", type=int, default=0,
+                    help="temporal phase randomization: execute k ~ Uniform(0, noop_max) no-op decisions on each reset (0 = off)")
+    ap.add_argument("--log-diagnostics", action="store_true",
+                    help="append plasticity/exploration diagnostics (mean_sigma, dormant_frac, weight_norm) to the training CSV")
     ap.add_argument("--state-dir", default="",
                     help="keep the complete training state (networks, optimiser, replay buffer, counters) here: if it holds one, "
                          "training goes on from it (--resume is then ignored); it is written every --state-every steps, at the end "
@@ -136,12 +157,13 @@ def main():
     vec = SubprocVecEnv([make_ref_env(t, rank=i, seed=args.seed, max_steps=args.max_steps, goal_reward=args.goal_reward,
                          action_set=args.action_set, stall_steps=args.stall_steps,
                          fall_drop=args.fall_drop, start_states=start_states, full_start_prob=args.full_start_prob,
-                         start_stall_steps=args.start_stall_steps, route_mode=args.route_mode)
+                         start_stall_steps=args.start_stall_steps, route_mode=args.route_mode,
+                         explore_bonus=args.explore_bonus, explore_cell=args.explore_cell, noop_max=args.noop_max)
                          for i, t in enumerate(names)])
     n_actions = int(vec.action_space.n)
     n_old_actions = 10 if n_actions > 10 and args.action_set == "ref13" else n_actions   # ref13 extends ref10
     agent = BTRAgent(int(vec.action_space.n), device=args.device, lr=args.lr, gamma=args.gamma,
-                     n_step=args.n_step)
+                     n_step=args.n_step, use_layernorm=args.layernorm, sigma_min=args.sigma_min)
     state_dir = os.path.join(ROOT_DIR, args.state_dir) if args.state_dir else ""
     resuming = bool(state_dir) and training_state_dir(state_dir) is not None
     if args.resume and not resuming:
@@ -155,6 +177,8 @@ def main():
     ep_ret, ep_len = np.zeros(E), np.zeros(E, int)
     recent = {t: deque(maxlen=30) for t in tracks}            # (return, decisions, route arc length) of the last episodes
     routed = [t for t in tracks if t == "ds8"]
+    log_diag = bool(args.log_diagnostics or args.layernorm or args.sigma_min > 0 or args.reset_every > 0
+                    or args.eps_floor > 0 or args.explore_bonus > 0 or args.noop_max > 0)
     log_path = os.path.join(ROOT_DIR, "results", f"{args.run}_train.csv")
     log = open(log_path, "a", newline="", encoding="utf-8")
     writer = csv.writer(log)
@@ -162,7 +186,8 @@ def main():
         writer.writerow(["steps", "minutes", "updates", "loss"] + [f"{t}_coins" for t in tracks] +
                         [f"{t}_len" for t in tracks] + [f"{t}_route_s" for t in routed] +
                         (["new_action_frac", "policy_new_action_frac", "forced_frac"] if n_old_actions < n_actions else []) +
-                        (["stars"] if routed else []))
+                        (["stars"] if routed else []) +
+                        (["mean_sigma", "dormant_frac", "weight_norm"] if log_diag else []))
     t0, step, next_log, next_ckpt, loss = time.time(), 0, args.log_every, args.ckpt_every, float("nan")
     burst_left, burst_act = np.zeros(E, int), np.zeros(E, int)
     from_start = np.zeros(E, bool)                             # env i is in an episode that began at a start-state savestate
@@ -200,6 +225,10 @@ def main():
             break
         batch_stacks = np.stack([np.stack(list(s)) for s in stacks])           # (E, 4, 84, 84)
         actions = agent.act(batch_stacks, noisy=True)
+        if args.eps_floor > 0:
+            rand_mask = np.random.random(E) < args.eps_floor
+            if rand_mask.any():
+                actions[rand_mask] = np.random.randint(0, n_actions, size=int(rand_mask.sum()))
         pol_new += int((actions >= n_old_actions).sum())
         if args.burst_prob > 0 and n_old_actions < n_actions:
             for i in (range(E) if args.burst_on_start_states else range(min(E, args.burst_envs))):
@@ -239,6 +268,10 @@ def main():
                 b = buf.sample(args.batch, beta)
                 loss, td = agent.learn(b)
                 buf.update(b["e"], b["s"], td)
+                if args.reset_every > 0 and agent.updates % args.reset_every == 0:
+                    agent.shrink_perturb(shrink=args.reset_shrink, perturb=args.reset_perturb,
+                                         head_only=args.reset_head_only)
+                    print(f"shrink_perturb reset #{agent.resets} at step {step} (updates={agent.updates})", flush=True)
         if step >= next_log:
             next_log += args.log_every
             row = [step, round((time.time() - t0) / 60, 1), agent.updates, round(loss, 4)]
@@ -253,13 +286,18 @@ def main():
             if routed:
                 row.append(stars)
                 stars = 0
+            diag = None
+            if log_diag:
+                diag = agent.diagnostics(batch_stacks)
+                row.extend([round(diag["mean_sigma"], 5), round(diag["dormant_frac"], 4), round(diag["weight_norm"], 2)])
             writer.writerow(row)
             log.flush()
             print("steps {} | {} min | loss {} | coins {} | decisions {}".format(
                 row[0], row[1], row[3], dict(zip(tracks, row[4:4 + len(tracks)])),
                 dict(zip(tracks, row[4 + len(tracks):4 + 2 * len(tracks)]))) +
                 ("" if not routed else " | route arc length {}".format(row[4 + 2 * len(tracks):4 + 2 * len(tracks) + len(routed)])) +
-                ("" if n_old_actions >= n_actions else " | new-action share {} (policy {}, forced {})".format(*row[4 + 2 * len(tracks) + len(routed):4 + 2 * len(tracks) + len(routed) + 3])), flush=True)
+                ("" if n_old_actions >= n_actions else " | new-action share {} (policy {}, forced {})".format(*row[4 + 2 * len(tracks) + len(routed):4 + 2 * len(tracks) + len(routed) + 3])) +
+                ("" if diag is None else f" | sigma {diag['mean_sigma']:.4f} dormant {diag['dormant_frac']:.3f} wnorm {diag['weight_norm']:.1f}"), flush=True)
         if step >= next_ckpt:
             next_ckpt += args.ckpt_every
             agent.save(os.path.join(out, f"step_{step}.pt"))

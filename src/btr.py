@@ -56,18 +56,39 @@ class NoisyLinear(nn.Module):
             return F.linear(x, self.w_mu + self.w_sigma * self.w_eps, self.b_mu + self.b_sigma * self.b_eps)
         return F.linear(x, self.w_mu, self.b_mu)
 
+    @torch.no_grad()
+    def clamp_sigma(self, sigma_min: float):
+        """Enforce |sigma| >= sigma_min / sqrt(fan_in) so NoisyLinear exploration cannot collapse to zero."""
+        if sigma_min <= 0.0:
+            return
+        w_floor = sigma_min / math.sqrt(self.n_in)
+        b_floor = sigma_min / math.sqrt(self.n_out)
+        self.w_sigma.copy_(torch.where(self.w_sigma >= 0, self.w_sigma.clamp(min=w_floor), self.w_sigma.clamp(max=-w_floor)))
+        self.b_sigma.copy_(torch.where(self.b_sigma >= 0, self.b_sigma.clamp(min=b_floor), self.b_sigma.clamp(max=-b_floor)))
+
 
 class IQNNet(nn.Module):
-    """Frames (B, 4, 84, 84) uint8 -> quantile values (B, N, A) at the given taus (B, N)."""
+    """Frames (B, 4, 84, 84) uint8 -> quantile values (B, N, A) at the given taus (B, N).
 
-    def __init__(self, n_actions, frames=4, feat=512, hidden=512, n_cos=64, noisy_std=0.5):
+    When `use_layernorm=True`, adds LayerNorm after the encoder projection and inside both dueling
+    heads (Lyle et al. 2023; Clark et al. 2024 BTR) to mitigate plasticity loss in long runs.
+    """
+
+    def __init__(self, n_actions, frames=4, feat=512, hidden=512, n_cos=64, noisy_std=0.5, use_layernorm=False):
         super().__init__()
-        self.n_actions, self.n_cos = n_actions, n_cos
+        self.n_actions, self.n_cos, self.use_layernorm = n_actions, n_cos, bool(use_layernorm)
         self.encoder = ImpalaCNN(c=frames, h=84, w=84, features_dim=feat)
+        self.feat_norm = nn.LayerNorm(feat) if self.use_layernorm else None
         self.cos_embed = nn.Sequential(nn.Linear(n_cos, feat), nn.ReLU())
-        self.value = nn.Sequential(NoisyLinear(feat, hidden, noisy_std), nn.ReLU(), NoisyLinear(hidden, 1, noisy_std))
-        self.adv = nn.Sequential(NoisyLinear(feat, hidden, noisy_std), nn.ReLU(),
-                                 NoisyLinear(hidden, n_actions, noisy_std))
+        if self.use_layernorm:
+            self.value = nn.Sequential(NoisyLinear(feat, hidden, noisy_std), nn.LayerNorm(hidden), nn.ReLU(),
+                                       NoisyLinear(hidden, 1, noisy_std))
+            self.adv = nn.Sequential(NoisyLinear(feat, hidden, noisy_std), nn.LayerNorm(hidden), nn.ReLU(),
+                                     NoisyLinear(hidden, n_actions, noisy_std))
+        else:
+            self.value = nn.Sequential(NoisyLinear(feat, hidden, noisy_std), nn.ReLU(), NoisyLinear(hidden, 1, noisy_std))
+            self.adv = nn.Sequential(NoisyLinear(feat, hidden, noisy_std), nn.ReLU(),
+                                     NoisyLinear(hidden, n_actions, noisy_std))
         self.register_buffer("_i", torch.arange(1, n_cos + 1).float().view(1, 1, -1))
 
     def noisy_layers(self):
@@ -77,8 +98,18 @@ class IQNNet(nn.Module):
         for m in self.noisy_layers():
             m.resample()
 
-    def forward(self, x, taus):
+    def clamp_sigma(self, sigma_min: float):
+        for m in self.noisy_layers():
+            m.clamp_sigma(sigma_min)
+
+    def encode(self, x):
         feat, _ = self.encoder(x.float() / 255.0)                       # (B, F)
+        if self.feat_norm is not None:
+            feat = self.feat_norm(feat)
+        return feat
+
+    def forward(self, x, taus):
+        feat = self.encode(x)                                           # (B, F)
         cos = torch.cos(math.pi * self._i * taus.unsqueeze(-1))         # (B, N, n_cos)
         h = feat.unsqueeze(1) * self.cos_embed(cos)                     # (B, N, F)
         v, a = self.value(h), self.adv(h)                               # (B, N, 1), (B, N, A)
@@ -174,19 +205,23 @@ class PrioritizedStepBuffer:
 
 class BTRAgent:
     def __init__(self, n_actions, device="cuda", lr=1e-4, gamma=0.99, n_step=3, n_tau=8, n_tau_target=8,
-                 munchausen=(0.9, 0.03, -1.0), tau_soft=0.005, weight_decay=0.01, kappa=1.0):
+                 munchausen=(0.9, 0.03, -1.0), tau_soft=0.005, weight_decay=0.01, kappa=1.0,
+                 use_layernorm=False, sigma_min=0.0):
         self.dev = torch.device(device if torch.cuda.is_available() else "cpu")
         self.n_actions, self.gamma, self.n_step, self.kappa = n_actions, gamma, n_step, kappa
         self.n_tau, self.n_tau_t = n_tau, n_tau_target
         self.m_alpha, self.m_tau, self.m_lo = munchausen
         self.tau_soft = tau_soft
-        self.net = IQNNet(n_actions).to(self.dev)
-        self.target = IQNNet(n_actions).to(self.dev)
+        self.use_layernorm = bool(use_layernorm)
+        self.sigma_min = float(sigma_min)
+        self.net = IQNNet(n_actions, use_layernorm=self.use_layernorm).to(self.dev)
+        self.target = IQNNet(n_actions, use_layernorm=self.use_layernorm).to(self.dev)
         self.target.load_state_dict(self.net.state_dict())
         for p in self.target.parameters():
             p.requires_grad = False
         self.opt = torch.optim.AdamW(self.net.parameters(), lr=lr, weight_decay=weight_decay, eps=1.5e-4)
         self.updates = 0
+        self.resets = 0
 
     @torch.no_grad()
     def act(self, stacks, noisy=True, fixed_taus=False):
@@ -239,39 +274,100 @@ class BTRAgent:
         loss.backward()
         torch.nn.utils.clip_grad_norm_(self.net.parameters(), 10.0)
         self.opt.step()
+        if self.sigma_min > 0.0:
+            self.net.clamp_sigma(self.sigma_min)
         with torch.no_grad():
             for pt, p in zip(self.target.parameters(), self.net.parameters()):
                 pt.mul_(1 - self.tau_soft).add_(self.tau_soft * p)
         self.updates += 1
         return float(loss), per_sample.detach().cpu().numpy()
 
+    @torch.no_grad()
+    def shrink_perturb(self, shrink: float = 0.8, perturb: float = 0.2, head_only: bool = False):
+        """Soft parameter reset (Ash & Adams 2020; D'Oro et al. 2023) to restore network plasticity.
+
+        Blends selected parameters toward a freshly initialized network: w <- shrink * w + perturb * w_init,
+        clears their AdamW moment buffers, and applies the same blend to the target network.
+        """
+        fresh = IQNNet(self.n_actions, use_layernorm=self.use_layernorm).to(self.dev)
+        head_prefixes = ("value.", "adv.", "cos_embed.", "feat_norm.")
+        for (name, p), (_, pf), (_, pt) in zip(
+            self.net.named_parameters(), fresh.named_parameters(), self.target.named_parameters()
+        ):
+            if head_only and not name.startswith(head_prefixes):
+                continue
+            p.mul_(shrink).add_(pf, alpha=perturb)
+            pt.mul_(shrink).add_(pf, alpha=perturb)
+            self.opt.state.pop(p, None)
+        if self.sigma_min > 0.0:
+            self.net.clamp_sigma(self.sigma_min)
+            self.target.clamp_sigma(self.sigma_min)
+        self.resets += 1
+
+    @torch.no_grad()
+    def diagnostics(self, obs_batch) -> dict[str, float]:
+        """Measure exploration health (NoisyLinear |w_sigma|), plasticity (dormant neuron fraction
+        per Sokar et al. 2023 on encoder features), and parameter L2 norm."""
+        was_training = self.net.training
+        self.net.eval()
+        x = torch.as_tensor(obs_batch, device=self.dev)
+        feat = self.net.encode(x)                                       # (B, F)
+        act_mean = feat.abs().mean(dim=0)                               # (F,)
+        layer_mean = float(act_mean.mean().item())
+        dormant_frac = float((act_mean <= 0.01 * layer_mean).float().mean().item()) if layer_mean > 0 else 1.0
+        sigmas = [m.w_sigma.abs().mean().item() for m in self.net.noisy_layers()]
+        mean_sigma = float(np.mean(sigmas)) if sigmas else 0.0
+        weight_norm = float(math.sqrt(sum(float((p.detach() ** 2).sum().item()) for p in self.net.parameters())))
+        self.net.train(was_training)
+        return {"mean_sigma": mean_sigma, "dormant_frac": dormant_frac, "weight_norm": weight_norm}
+
     def save(self, path):
-        torch.save({"net": self.net.state_dict(), "n_actions": self.n_actions}, path)
+        torch.save({"net": self.net.state_dict(), "n_actions": self.n_actions,
+                    "use_layernorm": self.use_layernorm}, path)
 
     def load(self, path, sources=None, gap=0.05):
         """Load weights. A checkpoint with fewer actions than this agent is extended: `sources[i]` is the old
         action whose output row the i-th new action starts as a copy of, with its bias lowered by `gap` so that
         a greedy (noise-free) policy keeps choosing exactly what it chose before (the dueling mean removes the
         same amount from every old action)."""
-        d = torch.load(path, map_location=self.dev)
+        d = torch.load(path, map_location=self.dev, weights_only=True)
         net = d["net"]
-        old_n = int(net["adv.2.w_mu"].shape[0])
+        adv_out = _adv_out_prefix(net)
+        old_n = int(net[f"{adv_out}.w_mu"].shape[0])
         if old_n != self.n_actions:
             if old_n > self.n_actions or sources is None or len(sources) != self.n_actions - old_n:
                 raise ValueError(f"checkpoint has {old_n} actions, agent {self.n_actions}; pass one source per new action")
             net = dict(net)
-            for k in ("adv.2.w_mu", "adv.2.w_sigma", "adv.2.b_mu", "adv.2.b_sigma", "adv.2.w_eps", "adv.2.b_eps"):
+            for suffix in ("w_mu", "w_sigma", "b_mu", "b_sigma", "w_eps", "b_eps"):
+                k = f"{adv_out}.{suffix}"
                 if k in net:
                     net[k] = torch.cat([net[k], net[k][list(sources)].clone()], dim=0)
-            net["adv.2.b_mu"][old_n:] -= gap
+            net[f"{adv_out}.b_mu"][old_n:] -= gap
         self.net.load_state_dict(net)
         self.target.load_state_dict(net)
 
 
+def _adv_out_prefix(net_state: dict) -> str:
+    """Locate the final advantage NoisyLinear layer prefix (adv.2 without LayerNorm, adv.3 with LayerNorm)."""
+    candidates = [int(k.split(".")[1]) for k in net_state if k.startswith("adv.") and k.endswith(".w_mu")]
+    if not candidates:
+        raise ValueError("checkpoint state_dict has no advantage head w_mu")
+    return f"adv.{max(candidates)}"
+
+
 def checkpoint_actions(path):
     """Number of actions of a saved agent (its advantage head)."""
-    d = torch.load(path, map_location="cpu")
-    return int(d["net"]["adv.2.w_mu"].shape[0])
+    d = torch.load(path, map_location="cpu", weights_only=True)
+    net = d["net"]
+    return int(net[f"{_adv_out_prefix(net)}.w_mu"].shape[0])
+
+
+def checkpoint_layernorm(path) -> bool:
+    """Whether a saved checkpoint uses LayerNorm in IQNNet."""
+    d = torch.load(path, map_location="cpu", weights_only=True)
+    if "use_layernorm" in d:
+        return bool(d["use_layernorm"])
+    return "feat_norm.weight" in d["net"]
 
 
 _BUFFER_ARRAYS = ("frames", "actions", "rewards", "dones", "ep_start", "tabs", "prio", "pos", "_start")
@@ -287,7 +383,8 @@ def save_training_state(path, agent, buf, meta):
     for name in _BUFFER_ARRAYS:
         np.save(os.path.join(tmp, name + ".npy"), getattr(buf, name))
     torch.save({"net": agent.net.state_dict(), "target": agent.target.state_dict(), "opt": agent.opt.state_dict(),
-                "updates": agent.updates, "n_actions": agent.n_actions, "max_prio": buf.max_prio,
+                "updates": agent.updates, "resets": agent.resets, "n_actions": agent.n_actions,
+                "use_layernorm": agent.use_layernorm, "max_prio": buf.max_prio,
                 "shape": (buf.E, buf.C), "meta": meta}, os.path.join(tmp, "agent.pt"))
     shutil.rmtree(old, ignore_errors=True)
     if os.path.isdir(path):
@@ -314,10 +411,13 @@ def load_training_state(path, agent, buf):
     st = torch.load(os.path.join(d, "agent.pt"), map_location=agent.dev, weights_only=False)
     if tuple(st["shape"]) != (buf.E, buf.C) or st["n_actions"] != agent.n_actions:
         raise ValueError(f"state is for buffer {st['shape']} and {st['n_actions']} actions, not {(buf.E, buf.C)} and {agent.n_actions}")
+    if bool(st.get("use_layernorm", False)) != agent.use_layernorm:
+        raise ValueError(f"state use_layernorm={st.get('use_layernorm', False)} != agent use_layernorm={agent.use_layernorm}")
     agent.net.load_state_dict(st["net"])
     agent.target.load_state_dict(st["target"])
     agent.opt.load_state_dict(st["opt"])
     agent.updates = int(st["updates"])
+    agent.resets = int(st.get("resets", 0))
     for name in _BUFFER_ARRAYS:
         getattr(buf, name)[...] = np.load(os.path.join(d, name + ".npy"))
     buf.max_prio = float(st["max_prio"])

@@ -67,7 +67,7 @@ def main():
         return
 
     from scripts.train_btr import ref_env_kwargs
-    from src.btr import BTRAgent
+    from src.btr import BTRAgent, checkpoint_layernorm
     from src.env import Mario64DSEnv
     from src.envs import rom_path, savestate_path
 
@@ -82,8 +82,9 @@ def main():
                 return ppo.predict(stacks, deterministic=True)[0]
         agent = _Agent()
     else:
-        agent = BTRAgent(n_actions, device=args.device)
-        agent.load(os.path.join(ROOT_DIR, args.model))
+        model_path = os.path.join(ROOT_DIR, args.model)
+        agent = BTRAgent(n_actions, device=args.device, use_layernorm=checkpoint_layernorm(model_path))
+        agent.load(model_path)
     rows = []
     for track in tracks:
         env = Mario64DSEnv(rom_path=rom_path(), state_path=savestate_path(track), max_steps=args.max_steps,

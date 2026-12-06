@@ -92,8 +92,12 @@ class Mario64DSEnv(gym.Env):
                  route_total_reward=500.0, waypoint_reward=1.0, stall_steps=0, fall_drop=0.0, start_states=None, full_start_prob=0.25, start_stall_steps=0,
                  death_rule="position", explore_bonus=0.0, explore_cell=400.0,
                  ram_coin_reward=0.0, black_screen_death=True, goal_override=None,
-                 respawn_jump=0.0, fall_speed=0.0, fall_steps=15):
+                 respawn_jump=0.0, fall_speed=0.0, fall_steps=15, noop_max=0):
         super(Mario64DSEnv, self).__init__()
+        if int(noop_max) < 0:
+            raise ValueError(f"noop_max must be >= 0, got {noop_max!r}")
+        self.noop_max = int(noop_max)
+        self.last_noop_steps = 0
         if action_set not in ACTION_SETS:
             raise ValueError(f"unknown action_set {action_set!r}; choose from {sorted(ACTION_SETS)}")
         self.action_set = action_set
@@ -345,6 +349,7 @@ class Mario64DSEnv(gym.Env):
             "coins": self.coins,
             "coin_reward": self.last_ram_coin_reward,
             "start_state": os.path.basename(self.current_start) if self.current_start else None,
+            "noop_steps": self.last_noop_steps,
         }
         try:
             info["ram"] = self.ram.poll()
@@ -663,8 +668,16 @@ class Mario64DSEnv(gym.Env):
             self.current_start = self.start_states[int(self.np_random.integers(len(self.start_states)))]
         self._stall_limit = (self.start_stall_steps if (self.start_stall_steps and self.current_start != self.state_path)
                              else self.stall_steps)
+        self.last_noop_steps = 0
         if self.has_emulator:
             self.emu.savestate.load_file(self.current_start)
+            if self.noop_max > 0:
+                # Temporal phase randomization (Mnih et al. 2015): advance k ~ Uniform(0, noop_max)
+                # no-op decisions before returning obs so policies on time-dependent courses (ds8)
+                # cannot memorize a single clock-phase trajectory from k=0.
+                self.last_noop_steps = int(self.np_random.integers(0, self.noop_max + 1))
+                for _ in range(self.last_noop_steps * self.frameskip):
+                    self.emu.cycle()
 
         self.episode_steps = 0
         self.prev_gray = None

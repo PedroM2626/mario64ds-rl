@@ -32,14 +32,15 @@ def main():
     args = ap.parse_args()
 
     from scripts.train_btr import ref_env_kwargs
-    from src.btr import BTRAgent, checkpoint_actions
+    from src.btr import BTRAgent, checkpoint_actions, checkpoint_layernorm
     from src.env import Mario64DSEnv
     from src.envs import rom_path, savestate_path
 
-    n_act = checkpoint_actions(os.path.join(ROOT_DIR, args.model))
+    model_path = os.path.join(ROOT_DIR, args.model)
+    n_act = checkpoint_actions(model_path)
     action_set = {10: "ref10", 13: "ref13"}[n_act]
-    agent = BTRAgent(n_act, device="cpu")
-    agent.load(os.path.join(ROOT_DIR, args.model))
+    agent = BTRAgent(n_act, device="cpu", use_layernorm=checkpoint_layernorm(model_path))
+    agent.load(model_path)
     env = Mario64DSEnv(rom_path=rom_path(), state_path=savestate_path(args.track), max_steps=args.max_steps,
                        track_id=args.track, **ref_env_kwargs(args.track, action_set=action_set))
     rows = []

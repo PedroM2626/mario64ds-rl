@@ -33,15 +33,16 @@ def main():
     args = ap.parse_args()
 
     from scripts.train_btr import ref_env_kwargs
-    from src.btr import BTRAgent, checkpoint_actions
+    from src.btr import BTRAgent, checkpoint_actions, checkpoint_layernorm
     from src.env import Mario64DSEnv
     from src.envs import rom_path, savestate_path
     from src.route import Route
 
     route = Route.load(os.path.join(ROOT_DIR, "config/routes/ttc_human_v1.json"))
-    n_act = checkpoint_actions(os.path.join(ROOT_DIR, args.model))
-    agent = BTRAgent(n_act, device="cpu")
-    agent.load(os.path.join(ROOT_DIR, args.model))
+    model_path = os.path.join(ROOT_DIR, args.model)
+    n_act = checkpoint_actions(model_path)
+    agent = BTRAgent(n_act, device="cpu", use_layernorm=checkpoint_layernorm(model_path))
+    agent.load(model_path)
     env = Mario64DSEnv(rom_path=rom_path(), state_path=savestate_path("ds8"), max_steps=args.max_steps + max(args.ks) + 5,
                        track_id="ds8", **ref_env_kwargs("ds8", action_set={10: "ref10", 13: "ref13"}[n_act]))
     rows = []

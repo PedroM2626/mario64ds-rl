@@ -76,6 +76,16 @@ lineage, step counts and minutes, in the README section on blocks after the
 stall fix. They are not in `ttc_btr_stages.json`, and their model hashes were
 not recorded. No block reached a star.
 
+### Later Tick Tock Clock artifacts (`s4`–`s24`, specialists, distillation, continuous run)
+
+| Files | Meaning | Provenance and caveats |
+|---|---|---|
+| `btr_ttc_s5_train.csv` .. `btr_ttc_s24_train.csv`, `ttc_probe_btr_ttc_s*.json`, `ttc_trace_btr_ttc_s9_*.json` | Post-`s3` checkpoint-selected blocks and `s9` deterministic/stochastic probes | `btr_ttc_s9/step_750000.pt` is the highest single-RL checkpoint (344–348 wp). Earlier savestate-start "stars" before 2026-11-15 used `STAR_COUNT_ADDR` (invalid on `ds8`) and are superseded by `success_signal: course_exit`. |
+| `ttc_spec*_handoff_*.json`, `ttc_composite_spec*.json` | Two-network agent (`s9` + transfer specialist `spec2`–`spec5`, hand-over at wp 340) | `spec5` + fixed-tau `s9` reaches 39/40 stars (`ttc_composite_spec5_final_fixedmain_s*.json`); with random taus in both policies, `spec4` reaches 22/40 because `s9` falls before wp 340 in ~45% of episodes. |
+| `ttc_merged*_probe_*.json`, `ttc_merged4_final_*.json` | Single 13-action network distilled from `s9` + `spec5` (rounds 1–4) | Round 4 (`models/btr_ttc_merged4/final.pt`, release `ttc-single-network-v2`) adds 35,003 searched final-jump decisions and reaches 38/40 stars with random taus plus star in the deterministic run. |
+| `ttc_s9_noop_*.json`, `ttc_merged_noop_*.json`, `ttc_merged4_noop_0_39.json` | Temporal fragility (`scripts/eval_noop_starts.py`, `k` initial no-ops, fixed taus) | Measures sensitivity to starting phase `k >= 1` on `ds8` (clock mechanisms are time-dependent). |
+| `btr_ttc_s9_cont_train.csv`, `ttc_probe_btr_ttc_s9_cont_*.json` | Uninterrupted continuous RL run from `s9/step_750000` (no checkpoint selection, stopped at 8,869,080 steps) | 0 stars in training or probes; peak 340 wp, collapsed after 4.38M steps (34–36 wp), recovered to ~204, fell to median 24 wp at stop. Full training state kept locally (`models/btr_ttc_s9_cont/state`, 2.7 GB). |
+
 To re-derive the waypoint counts from a probe (with the project interpreter):
 
 ```python

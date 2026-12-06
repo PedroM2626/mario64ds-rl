@@ -185,3 +185,110 @@ def test_training_state_roundtrip_keeps_replay_and_optimizer_and_does_not_bridge
     assert ((tabs >= 30).any()) and ((tabs < 27).any())
     st = buf2._stack_at(0, 30)
     assert (st[:3] == 0).all(), "frames before the restart do not enter the new episode's stacks"
+
+
+def test_layernorm_iqn_save_load_and_action_extension(tmp_path):
+    from src.btr import BTRAgent, checkpoint_actions, checkpoint_layernorm
+    from src.env import ACTION_SET_EXTENDS
+
+    torch.manual_seed(0)
+    plain = BTRAgent(10, device="cpu", use_layernorm=False)
+    plain.save(str(tmp_path / "plain.pt"))
+    assert checkpoint_layernorm(str(tmp_path / "plain.pt")) is False
+
+    ln10 = BTRAgent(10, device="cpu", use_layernorm=True)
+    ln10.save(str(tmp_path / "ln10.pt"))
+    assert checkpoint_actions(str(tmp_path / "ln10.pt")) == 10
+    assert checkpoint_layernorm(str(tmp_path / "ln10.pt")) is True
+
+    ln13 = BTRAgent(13, device="cpu", use_layernorm=True)
+    ln13.load(str(tmp_path / "ln10.pt"), sources=ACTION_SET_EXTENDS["ref13"][1])
+    stacks = np.random.RandomState(2).randint(0, 255, (16, 4, 84, 84)).astype(np.uint8)
+    a10 = ln10.act(stacks, noisy=False, fixed_taus=True)
+    a13 = ln13.act(stacks, noisy=False, fixed_taus=True)
+    assert (a10 == a13).all() and (a13 < 10).all()
+
+
+def test_sigma_floor_and_diagnostics():
+    agent = BTRAgent(10, device="cpu", use_layernorm=True, sigma_min=0.2)
+    with torch.no_grad():
+        for m in agent.net.noisy_layers():
+            m.w_sigma.fill_(1e-6)
+            m.b_sigma.fill_(-1e-6)
+    buf = PrioritizedStepBuffer(2, 64, n_step=3)
+    _fill(buf, 30)
+    b = buf.sample(8, beta=0.4)
+    loss, _ = agent.learn(b)
+    assert np.isfinite(loss)
+    for m in agent.net.noisy_layers():
+        assert float(m.w_sigma.abs().min()) >= (0.2 / np.sqrt(m.n_in)) * 0.999
+        assert float(m.b_sigma.abs().min()) >= (0.2 / np.sqrt(m.n_out)) * 0.999
+    diag = agent.diagnostics(b["obs"])
+    assert diag["mean_sigma"] > 0.0
+    assert 0.0 <= diag["dormant_frac"] <= 1.0
+    assert diag["weight_norm"] > 0.0
+
+
+def test_shrink_perturb_resets_optimizer_and_respects_head_only(tmp_path):
+    from src.btr import load_training_state, save_training_state
+
+    agent = BTRAgent(10, device="cpu", use_layernorm=True, sigma_min=0.1)
+    buf = PrioritizedStepBuffer(2, 40, n_step=3, gamma=0.99)
+    _fill(buf, 30)
+    b = buf.sample(4, beta=0.4)
+    agent.learn(b)
+    enc_before = agent.net.encoder.linear[1].weight.detach().clone()
+    adv_before = agent.net.adv[0].w_mu.detach().clone()
+
+    agent.shrink_perturb(shrink=0.8, perturb=0.2, head_only=True)
+    assert agent.resets == 1
+    assert torch.equal(agent.net.encoder.linear[1].weight, enc_before)
+    assert not torch.equal(agent.net.adv[0].w_mu, adv_before)
+    assert agent.net.adv[0].w_mu not in agent.opt.state
+    assert agent.net.encoder.linear[1].weight in agent.opt.state
+
+    path = str(tmp_path / "ln_state")
+    save_training_state(path, agent, buf, {"step": 60})
+    agent2 = BTRAgent(10, device="cpu", use_layernorm=True, sigma_min=0.1)
+    buf2 = PrioritizedStepBuffer(2, 40, n_step=3, gamma=0.99)
+    load_training_state(path, agent2, buf2)
+    assert agent2.resets == 1
+
+
+def test_ref_env_kwargs_wires_explore_and_noop_max():
+    from scripts.train_btr import ref_env_kwargs
+
+    base = ref_env_kwargs("ds8")
+    assert base["explore_bonus"] == 0.0 and base["noop_max"] == 0
+    custom = ref_env_kwargs("ds8", explore_bonus=0.2, explore_cell=250.0, noop_max=39)
+    assert custom["explore_bonus"] == 0.2 and custom["explore_cell"] == 250.0 and custom["noop_max"] == 39
+
+
+def test_env_noop_max_advances_cycles_on_reset():
+    from unittest.mock import MagicMock
+    from src.env import Mario64DSEnv
+
+    env = Mario64DSEnv.__new__(Mario64DSEnv)
+    env.noop_max = 10
+    env.frameskip = 4
+    env.last_noop_steps = 0
+    env.state_path = "dummy.dst"
+    env.start_states = []
+    env.full_start_prob = 1.0
+    env.stall_steps = 0
+    env.start_stall_steps = 0
+    env.has_emulator = True
+    env.emu = MagicMock()
+    env.goal_spec = None
+    env.track_id = None
+    env.route = None
+    env.strict_errors = False
+    env.ram = MagicMock()
+    env.ram.get_course_id.return_value = 0
+    env.ram.get_coins.return_value = 0
+    env._get_obs = lambda: np.zeros((84, 84, 1), dtype=np.uint8)
+    env._get_info = lambda: {"noop_steps": env.last_noop_steps}
+
+    _, info = env.reset(seed=42)
+    assert 0 <= info["noop_steps"] <= 10
+    assert env.emu.cycle.call_count == info["noop_steps"] * 4
