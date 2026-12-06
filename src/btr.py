@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import os
 import shutil
+import time
 
 import numpy as np
 import torch
@@ -373,6 +374,18 @@ def checkpoint_layernorm(path) -> bool:
 _BUFFER_ARRAYS = ("frames", "actions", "rewards", "dones", "ep_start", "tabs", "prio", "pos", "_start")
 
 
+def _rename_retry(src, dst, retries=10):
+    """Retry os.rename on Windows where AV/indexer can briefly lock freshly written directories."""
+    for i in range(retries):
+        try:
+            os.rename(src, dst)
+            return
+        except PermissionError:
+            if i == retries - 1:
+                raise
+            time.sleep(0.5 * (i + 1))
+
+
 def save_training_state(path, agent, buf, meta):
     """Everything needed to go on with the SAME training after a stop: networks, optimiser, update counter, the replay
     buffer and `meta` (counters and logs of the training loop). Written to a temporary directory and swapped in, so an
@@ -388,8 +401,8 @@ def save_training_state(path, agent, buf, meta):
                 "shape": (buf.E, buf.C), "meta": meta}, os.path.join(tmp, "agent.pt"))
     shutil.rmtree(old, ignore_errors=True)
     if os.path.isdir(path):
-        os.rename(path, old)
-    os.rename(tmp, path)
+        _rename_retry(path, old)
+    _rename_retry(tmp, path)
     shutil.rmtree(old, ignore_errors=True)
 
 
