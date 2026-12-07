@@ -28,6 +28,8 @@ def main():
     ap.add_argument("--model", required=True)
     ap.add_argument("--ks", type=int, nargs="+", required=True)
     ap.add_argument("--deterministic", action="store_true")
+    ap.add_argument("--blank-initial-stack", action="store_true",
+                    help="start the agent's 4-frame stack as [0,0,0,frame_k] after the k no-ops (matches Mario64DSEnv(noop_max>0) training)")
     ap.add_argument("--max-steps", type=int, default=3000)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
@@ -52,6 +54,8 @@ def main():
         for _ in range(k):
             obs, *_ = env.step(0)
             dq.append(obs[:, :, 0])
+        if args.blank_initial_stack:
+            dq = deque([np.zeros((84, 84), np.uint8)] * 3 + [obs[:, :, 0]], maxlen=4)
         end, info, t = "horizon", {}, 0
         for t in range(args.max_steps):
             a = int(agent.act(np.stack(list(dq))[None], noisy=False, fixed_taus=args.deterministic)[0])
