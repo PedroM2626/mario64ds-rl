@@ -1,0 +1,56 @@
+{
+ "model": "models/btr_ttc_plasticity_noop/step_9000000.pt",
+ "track": "ds8",
+ "rows": [
+  {
+   "episode": 0,
+   "start_y": -4710.0,
+   "max_y": -3192.4,
+   "final_y": -4710.0,
+   "route_s": 8464.5,
+   "coins": 6,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 1,
+   "start_y": -4710.0,
+   "max_y": -96.4,
+   "final_y": -3910.0,
+   "route_s": 24352.5,
+   "coins": 4,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 2,
+   "start_y": -4710.0,
+   "max_y": 823.5,
+   "final_y": -4710.0,
+   "route_s": 25518.2,
+   "coins": 0,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 3,
+   "start_y": -4710.0,
+   "max_y": 822.6,
+   "final_y": -2430.0,
+   "route_s": 22210.4,
+   "coins": 3,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 4,
+   "start_y": -4710.0,
+   "max_y": 1271.3,
+   "final_y": -5563.5,
+   "route_s": 25445.4,
+   "coins": 0,
+   "decisions": 2523,
+   "end": "died"
+  }
+ ]
+}
