@@ -198,6 +198,8 @@ def main():
     elapsed_before, next_state, restarts = 0.0, args.state_every, 0
     if resuming:
         meta = load_training_state(state_dir, agent, buf)
+        for pg in agent.opt.param_groups:
+            pg["lr"] = args.lr
         step, next_log, next_ckpt, loss = meta["step"], meta["next_log"], meta["next_ckpt"], meta["loss"]
         next_state, elapsed_before, restarts = meta["next_state"], meta["minutes"], meta["restarts"] + 1
         for t in tracks:
