@@ -571,6 +571,10 @@ To address these mechanisms directly (all opt-in and backwards-compatible with e
 
 **Resumed on 2026-12-08 at 17:30** (user request): the same training goes on from the saved state (step 17,939,025, replay full), with the same recipe; the table above ends at the stop and later blocks are reported below it as they close. The pause rule of the local driver now also covers the `orbit-rl-lab` training that shares the machine.
 
+| Block (training minutes, up to step) | Probes: median waypoints (best episode) | No-op delays k=0..35 (median; per k) | Mean training route arc | Stars |
+|---|---|---|---|---|
+| 23 (2640-2760, 17,860,005) | 17.25M: 203 (208); 17.5M: 182 (203); 17.75M: 181 (203) | 181.5; 59, 108, 203, 64, 187, 183, 181, 182 | 17,286 | 0 |
+
 **What this experiment established (and its limits):**
 - **Plasticity collapse eliminated:** unlike `btr_ttc_s9_cont` (which collapsed at 4.38M steps and ended at 24 wp by 8.87M), this run ran **17.92M steps (~46.1 h, 1,193,334 updates)** with `dormant_frac = 0.000` on every logged row, bounded `weight_norm` (70.66 at stop), active `mean_sigma` (0.00767), and rising block-mean `route_s` through Block 22 (`17,688`). Switching from full-network to `--reset-head-only` resets in Phase 2 eliminated the sharp post-reset drops at 800k and 1,000k updates.
 - **Temporal fragility (`k = 0`) broken:** whereas `s9` and `merged4` die at **1–7 wp** for every `k >= 1`, `step_17000010.pt` reached a median of **201.0 wp** across all 8 clock phases (`k = 0, 5, ..., 35`), with every phase between **169 and 204 wp** (5 of 8 >= 200 wp). A controlled diagnostic on `step_6750000.pt` also showed that apparent drops in Blocks 9–11 were an initial-stack mismatch artifact (`[0,0,0,frame_k]` median **148.0 wp** vs `[frame_{k-3}..frame_k]` median **47.0 wp**), while `noisy=False` vs `noisy=True` on `step_7500000.pt` (`results/diag_ttc_plasticity_7500k_noisy_vs_greedy.json`) gave `1.0` vs `3.5` median wp.
