@@ -27,6 +27,7 @@ The current headline agents are BTR-style IQN networks (`src/btr.py`, ~14.9 MB e
 | `models/btr_ttc_s9/step_750000.pt` | TTC (`ds8`) main policy (`ref10`, reaches wp 344–348; hand-over at wp 340) | 14,848,865 | `8e2e39ed...d10cbb54` | Local only |
 | `models/btr_ttc_spec5/final.pt` | TTC (`ds8`) transfer specialist (`ref13`, wp 340 -> star; 39/40 composite with fixed-tau `s9`) | 14,863,527 | `598801bb...7dbd2daa` | Local only |
 | `models/btr_ttc_merged4/final.pt` | TTC (`ds8`) single distilled network (`ref13`, round 4 + searched final jump): 38/40 stars | 14,862,695 | `c56f2c74...ca39f3f3` | Release [`ttc-single-network-v2`](https://github.com/PedroM2626/mario64ds-rl/releases/tag/ttc-single-network-v2) (`btr_ttc_single_network_v2_final.pt`) |
+| `models/btr_ttc_plasticity_noop/step_17000010.pt` | TTC (`ds8`) continuous RL with plasticity fixes + `--noop-max 39` (`ref13`, LayerNorm): 201.0 median wp across `k=0..35` (0 stars) | 14,881,649 | `d18f3dcd...52fb9400` | Local only |
 
 ## Historical headline assets (`models/ASSETS.json`)
 

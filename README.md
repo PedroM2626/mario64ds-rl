@@ -534,7 +534,7 @@ One training line per round and one run of each; the 40-episode numbers are roug
 | 8 (840-960, 8,000,010) | 7.25M: 182 in all 5 (0 died); 7.5M: 185 in all 5 (0); 7.75M: 182-183 (0); 8M: 182 x4, 199 (0) | 26,329 (22,528-27,561) | 0 / 0 |
 | 9, partial (960-1,067, stopped at 8,869,080) | 8.25M: 203-209 (4 died); 8.5M: 203-210 (0); 8.75M: 189 x4, 204 (0); 8.87M (at the stop): 24, 24, 24, 25, 210 (1) | 26,103 (15,134-28,484) | 0 / 0 |
 
-### BTR plasticity, exploration, and temporal-randomization fixes (2026-12-05, code implemented, not yet run at multi-million-step scale)
+### BTR plasticity, exploration, and temporal-randomization experiment (`btr_ttc_plasticity_noop`, 2026-12-06 to 2026-12-08)
 
 The continuous run `btr_ttc_s9_cont` exposed two failure modes of the baseline BTR implementation (`src/btr.py`) and one property of the `ds8` training setup:
 1. **Exploration collapse**: `NoisyLinear` noise parameters decayed until noisy layers altered the greedy action in only 0.4–1.3% of states at 6.9M steps, homogenizing the 400k-step replay buffer.
@@ -549,13 +549,38 @@ To address these mechanisms directly (all opt-in and backwards-compatible with e
 - **Temporal phase randomization (`--noop-max`)**: on each `Mario64DSEnv.reset()`, advances $k \sim \text{Uniform}\{0, \dots, \text{noop\_max}\}$ no-op decisions before reading the initial observation and route anchor (`src/env.py`).
 - **Online plasticity/exploration diagnostics (`--log-diagnostics`)**: logs `mean_sigma`, `dormant_frac` (Sokar et al. 2023 fraction of encoder features with mean $|\text{act}| \le 0.01 \times \text{layer mean}$), and `weight_norm` to the training CSV.
 
-**Empirical status:** these mechanisms are implemented and verified by unit tests (`tests/test_btr.py`), **not** yet empirically validated in a multi-million-step `ds8` training run. Suggested command for a future continuous `ds8` experiment (with `ref13` from the start):
+**Empirical run (`btr_ttc_plasticity_noop`, from scratch, no checkpoint selection, stopped by the user at 17,920,005 steps / 2,767.6 training minutes ≈ 46.1 h).** Trained in one continuous state (`models/btr_ttc_plasticity_noop/state`, local, resumable via `scratch/ttc_plasticity_driver.py`) with `ds8`, `ref13`, 15 envs, horizon 5,000, `--stall-steps 600`, `--fall-drop 1500`, `--layernorm`, `--eps-floor 0.01`, `--explore-bonus 0.05 --explore-cell 250`, and `--noop-max 39`, in two hyperparameter phases:
+- **Phase 1 (Blocks 1–15, 0–1,800 min, up to 11,040,000 steps):** `--lr 1e-4`, `--sigma-min 0.1`, full-network `--reset-every 100000 --reset-shrink 0.8 --reset-perturb 0.2`.
+- **Phase 2 (Blocks 16–22 + partial Block 23, 1,800–2,767.6 min, 11.04M–17.92M steps, resumed from exact state):** `--lr 5e-5`, `--sigma-min 0.05`, `--reset-every 200000 --reset-head-only` (preserving the CNN encoder); `eval_noop_starts.py` switched to `--blank-initial-stack` to match the `[0, 0, 0, frame_k]` initial stack produced by `Mario64DSEnv(noop_max=39)`.
+
+| Milestone / Block (min, up to step) | Best 5-ep probe (`k = 0`, median / max wp) | Temporal sweep `noop(0..35)` (8 phases, median / values) | Mean train `route_s` (max) | `dormant_frac` |
+|---|---|---|---|---|
+| Block 1 (0–120, 620k) | `500k`: 17 / 17 | `500k`: **17.0** `[20, 17, 21, 17, 17, 17, 21, 17]` | 1,749 (3,441) | 0.000 |
+| Block 3 (240–360, 1.88M) | `1.75M`: 59 / 64 | `1.75M`: **59.5** `[61, 61, 61, 25, 4, 60, 59, 32]` | 6,888 (8,727) | 0.000 |
+| Block 6 (600–720, 3.92M) | `3.75M`: 101 / 112 | `3.75M`: **107.5** `[106, 61, 121, 109, 98, 113, 109, 65]` | 10,930 (12,974) | 0.000 |
+| Block 8 (840–960, 5.64M) | `5.25M`: 144 / 169 | `5.5M`: 29.0 (transient dip, max 163) | 13,009 (16,062) | 0.000 |
+| Block 12 (1320–1440, 8.50M) | `7.75M`: 176 / 182 | `8.5M`: **163.5** `[5, 177, 157, 176, 7, 176, 170, 97]` | 15,170 (18,045) | 0.000 |
+| Block 15 (1680–1800, 11.04M; end Phase 1) | `10.5M`: 180 / 188 | `11M`: **175.0** `[182, 4, 2, 96, 178, 178, 172, 178]` | 15,356 (19,226) | 0.000 |
+| Block 16 (1800–1920, 11.76M; start Phase 2) | `11.5M`: 161 / 180 | `11.75M`: **177.0** `[61, 177, 64, 199, 186, 177, 177, 177]` | 16,057 (20,982) | 0.000 |
+| Block 19 (2160–2280, 14.32M) | `14.25M`: **183 / 204** | `14.25M`: **184.5** `[203, 178, 204, 192, 63, 177, 188, 181]` | 17,011 (**22,354**) | 0.000 |
+| Block 20 (2280–2400, 15.30M) | `15M`: 181 / 200 (`14.75M` max 204) | `15.25M`: **182.0** `[177, 177, 182, 182, 177, 182, 203, 195]` | 16,749 (21,685) | 0.000 |
+| Block 22 (2520–2640, 17.14M) | `16.25M`/`16.5M`: 182 / 203 | `17M`: **201.0** `[203, 202, 169, 170, 183, 203, 204, 200]` | **17,688** (21,941) | 0.000 |
+| Block 23, partial (stopped at 17.92M / 2,767.6 min) | `17.5M`: 182 / 204 | not run (stopped on request) | peak return **161.56** | 0.000 |
+
+*(Full CSV in `results/btr_ttc_plasticity_noop_train.csv`; per-checkpoint probes in `results/ttc_probe_btr_ttc_plasticity_noop_step_*.json` and noop sweeps in `results/ttc_noop_btr_ttc_plasticity_noop_step_*.json`.)*
+
+**What this experiment established (and its limits):**
+- **Plasticity collapse eliminated:** unlike `btr_ttc_s9_cont` (which collapsed at 4.38M steps and ended at 24 wp by 8.87M), this run ran **17.92M steps (~46.1 h, 1,193,334 updates)** with `dormant_frac = 0.000` on every logged row, bounded `weight_norm` (70.66 at stop), active `mean_sigma` (0.00767), and rising block-mean `route_s` through Block 22 (`17,688`). Switching from full-network to `--reset-head-only` resets in Phase 2 eliminated the sharp post-reset drops at 800k and 1,000k updates.
+- **Temporal fragility (`k = 0`) broken:** whereas `s9` and `merged4` die at **1–7 wp** for every `k >= 1`, `step_17000010.pt` reached a median of **201.0 wp** across all 8 clock phases (`k = 0, 5, ..., 35`), with every phase between **169 and 204 wp** (5 of 8 >= 200 wp). A controlled diagnostic on `step_6750000.pt` also showed that apparent drops in Blocks 9–11 were an initial-stack mismatch artifact (`[0,0,0,frame_k]` median **148.0 wp** vs `[frame_{k-3}..frame_k]` median **47.0 wp**), while `noisy=False` vs `noisy=True` on `step_7500000.pt` (`results/diag_ttc_plasticity_7500k_noisy_vs_greedy.json`) gave `1.0` vs `3.5` median wp.
+- **Remaining limit:** **0 stars** in training or probes. Across Blocks 19–23 (~4M steps), the ceiling plateaued at **203–204 wp** (~55% of the route — the same mid-tower barrier where historical `wp7` and `s9_cont`'s recovery also stalled). Solving the full 370-waypoint ascent with a single uninterrupted RL run remains open; one run and one seed.
 
 ```powershell
+# Phase 2 command (resumes from saved state):
 .venv\Scripts\python.exe scripts/train_btr.py --run btr_ttc_plasticity_noop --tracks ds8 --action-set ref13 `
     --envs-per-track 15 --steps 30000000 --max-steps 5000 --stall-steps 600 --fall-drop 1500 --lr 5e-5 `
-    --layernorm --sigma-min 0.1 --eps-floor 0.01 --reset-every 100000 --reset-shrink 0.8 --reset-perturb 0.2 `
-    --explore-bonus 0.05 --explore-cell 250 --noop-max 39 --state-dir models/btr_ttc_plasticity_noop/state --state-every 250000
+    --layernorm --sigma-min 0.05 --eps-floor 0.01 --reset-every 200000 --reset-shrink 0.8 --reset-perturb 0.2 `
+    --reset-head-only --explore-bonus 0.05 --explore-cell 250 --noop-max 39 `
+    --state-dir models/btr_ttc_plasticity_noop/state --state-every 250000
 ```
 
 ### Deterministic evaluation (2026-11-11)
