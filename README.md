@@ -574,6 +574,9 @@ To address these mechanisms directly (all opt-in and backwards-compatible with e
 | Block (training minutes, up to step) | Probes: median waypoints (best episode) | No-op delays k=0..35 (median; per k) | Mean training route arc | Stars |
 |---|---|---|---|---|
 | 23 (2640-2760, 17,860,005) | 17.25M: 203 (208); 17.5M: 182 (203); 17.75M: 181 (203) | 181.5; 59, 108, 203, 64, 187, 183, 181, 182 | 17,286 | 0 |
+| 24 (2760-2,902, stopped at 18,820,965) | 18M: 183 (204); 18.25M: 201 (210); 18.5M: 180 (183); 18.75M: 202 (204) | 184.5 (on 18.5M); 204, 64, 209, 204, 61, 187, 182, 139 | 17,671 | 0 |
+
+**Stopped again on 2026-12-08 at 19:43** (user request) at step 18,820,965, after about 48 hours of training: no episode ever ended in the star. The best episode reached waypoint 210 of 370; the mean training route arc had almost stopped rising (about 17,300 between 15M and 17M steps, 17,500 between 17M and 19M). The state is kept locally (`models/btr_ttc_plasticity_noop/state`) and the run can be resumed.
 
 **What this experiment established (and its limits):**
 - **Plasticity collapse eliminated:** unlike `btr_ttc_s9_cont` (which collapsed at 4.38M steps and ended at 24 wp by 8.87M), this run ran **17.92M steps (~46.1 h, 1,193,334 updates)** with `dormant_frac = 0.000` on every logged row, bounded `weight_norm` (70.66 at stop), active `mean_sigma` (0.00767), and rising block-mean `route_s` through Block 22 (`17,688`). Switching from full-network to `--reset-head-only` resets in Phase 2 eliminated the sharp post-reset drops at 800k and 1,000k updates.
