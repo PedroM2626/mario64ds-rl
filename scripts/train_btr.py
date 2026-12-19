@@ -36,13 +36,14 @@ TTC_ROUTE = "config/routes/ttc_human_v1.json"
 def ref_env_kwargs(track, respawn_jump=2000.0, ds3_fall_speed=140.0, goal_reward=0.0, action_set="ref10",
                    waypoint_reward=1.0, ttc_star_reward=100.0, stall_steps=0, fall_drop=0.0, start_states=None,
                    full_start_prob=1.0, start_stall_steps=0, route_mode="waypoint",
-                   explore_bonus=0.0, explore_cell=200.0, noop_max=0):
+                   explore_bonus=0.0, explore_cell=200.0, explore_episodic=False, noop_max=0):
     """Mario64DSEnv settings of the coin-only agent (everything but the coin counter pays nothing, unless
     goal_reward > 0: a one-time reward when the episode ends in the finish region)."""
     kw = dict(action_set=action_set, death_penalty=0.0, step_penalty=0.0, flow_weight=0.0,
               dist_reward_enabled=False, goal_reward=goal_reward, star_reward=0.0, ram_coin_reward=1.0,
               use_ram_death=True, black_screen_death=False, respawn_jump=respawn_jump,
-              explore_bonus=explore_bonus, explore_cell=explore_cell, noop_max=noop_max)
+              explore_bonus=explore_bonus, explore_cell=explore_cell, explore_episodic=explore_episodic,
+              noop_max=noop_max)
     if track == "ds3":
         kw.update(fall_speed=ds3_fall_speed, fall_steps=15)
     if track == "ds8":
@@ -126,6 +127,8 @@ def main():
                     help="count-based 3D voxel visitation bonus explore_bonus / sqrt(N(cell)) during training (0 = off)")
     ap.add_argument("--explore-cell", type=float, default=200.0,
                     help="3D voxel side length (RAM units) for --explore-bonus")
+    ap.add_argument("--explore-episodic", action="store_true",
+                    help="reset 3D voxel visit counts at the start of every episode (prevents curiosity decay to ~0 in long runs)")
     ap.add_argument("--noop-max", type=int, default=0,
                     help="temporal phase randomization: execute k ~ Uniform(0, noop_max) no-op decisions on each reset (0 = off)")
     ap.add_argument("--log-diagnostics", action="store_true",
@@ -158,7 +161,8 @@ def main():
                          action_set=args.action_set, stall_steps=args.stall_steps,
                          fall_drop=args.fall_drop, start_states=start_states, full_start_prob=args.full_start_prob,
                          start_stall_steps=args.start_stall_steps, route_mode=args.route_mode,
-                         explore_bonus=args.explore_bonus, explore_cell=args.explore_cell, noop_max=args.noop_max)
+                         explore_bonus=args.explore_bonus, explore_cell=args.explore_cell,
+                         explore_episodic=args.explore_episodic, noop_max=args.noop_max)
                          for i, t in enumerate(names)])
     n_actions = int(vec.action_space.n)
     n_old_actions = 10 if n_actions > 10 and args.action_set == "ref13" else n_actions   # ref13 extends ref10

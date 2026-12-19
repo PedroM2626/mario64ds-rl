@@ -90,7 +90,7 @@ class Mario64DSEnv(gym.Env):
                  dist_reward_mode="progress",
                  track_id=None, action_set="legacy6", route_path=None,
                  route_total_reward=500.0, waypoint_reward=1.0, stall_steps=0, fall_drop=0.0, start_states=None, full_start_prob=0.25, start_stall_steps=0,
-                 death_rule="position", explore_bonus=0.0, explore_cell=400.0,
+                 death_rule="position", explore_bonus=0.0, explore_cell=400.0, explore_episodic=False,
                  ram_coin_reward=0.0, black_screen_death=True, goal_override=None,
                  respawn_jump=0.0, fall_speed=0.0, fall_steps=15, noop_max=0):
         super(Mario64DSEnv, self).__init__()
@@ -144,6 +144,7 @@ class Mario64DSEnv(gym.Env):
         # stops paying once it has been seen. 0 disables it.
         self.explore_bonus = float(explore_bonus)
         self.explore_cell = float(explore_cell)
+        self.explore_episodic = bool(explore_episodic)
         self.visit_counts = {}
         self.last_explore_bonus = 0.0
         # Reward per coin collected, read from the course coin counter in RAM
@@ -669,12 +670,14 @@ class Mario64DSEnv(gym.Env):
         self._stall_limit = (self.start_stall_steps if (self.start_stall_steps and self.current_start != self.state_path)
                              else self.stall_steps)
         self.last_noop_steps = 0
+        if self.explore_episodic:
+            self.visit_counts.clear()
         if self.has_emulator:
             self.emu.savestate.load_file(self.current_start)
-            if self.noop_max > 0:
+            if self.noop_max > 0 and self.current_start == self.state_path:
                 # Temporal phase randomization (Mnih et al. 2015): advance k ~ Uniform(0, noop_max)
-                # no-op decisions before returning obs so policies on time-dependent courses (ds8)
-                # cannot memorize a single clock-phase trajectory from k=0.
+                # no-op decisions on canonical full starts only (mid-route start_states already carry
+                # phase diversity and could drop Mario off a moving platform if held idle).
                 self.last_noop_steps = int(self.np_random.integers(0, self.noop_max + 1))
                 for _ in range(self.last_noop_steps * self.frameskip):
                     self.emu.cycle()

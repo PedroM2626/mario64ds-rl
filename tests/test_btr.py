@@ -259,9 +259,10 @@ def test_ref_env_kwargs_wires_explore_and_noop_max():
     from scripts.train_btr import ref_env_kwargs
 
     base = ref_env_kwargs("ds8")
-    assert base["explore_bonus"] == 0.0 and base["noop_max"] == 0
-    custom = ref_env_kwargs("ds8", explore_bonus=0.2, explore_cell=250.0, noop_max=39)
-    assert custom["explore_bonus"] == 0.2 and custom["explore_cell"] == 250.0 and custom["noop_max"] == 39
+    assert base["explore_bonus"] == 0.0 and base["explore_episodic"] is False and base["noop_max"] == 0
+    custom = ref_env_kwargs("ds8", explore_bonus=0.2, explore_cell=250.0, explore_episodic=True, noop_max=39)
+    assert (custom["explore_bonus"] == 0.2 and custom["explore_cell"] == 250.0
+            and custom["explore_episodic"] is True and custom["noop_max"] == 39)
 
 
 def test_env_noop_max_advances_cycles_on_reset():
@@ -272,6 +273,8 @@ def test_env_noop_max_advances_cycles_on_reset():
     env.noop_max = 10
     env.frameskip = 4
     env.last_noop_steps = 0
+    env.explore_episodic = True
+    env.visit_counts = {(1, 2, 3): 99}
     env.state_path = "dummy.dst"
     env.start_states = []
     env.full_start_prob = 1.0
@@ -290,5 +293,13 @@ def test_env_noop_max_advances_cycles_on_reset():
     env._get_info = lambda: {"noop_steps": env.last_noop_steps}
 
     _, info = env.reset(seed=42)
+    assert env.visit_counts == {}, "explore_episodic=True must clear visit_counts on reset"
     assert 0 <= info["noop_steps"] <= 10
     assert env.emu.cycle.call_count == info["noop_steps"] * 4
+
+    # Mid-route start_states must skip noop_max so Mario is not dropped off a moving platform
+    env.emu.cycle.reset_mock()
+    env.start_states = ["frontier.dst"]
+    env.full_start_prob = 0.0
+    _, info2 = env.reset(seed=42)
+    assert info2["noop_steps"] == 0 and env.emu.cycle.call_count == 0
