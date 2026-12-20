@@ -1,0 +1,56 @@
+{
+ "model": "models/btr_ttc_surgical/step_500010.pt",
+ "track": "ds8",
+ "rows": [
+  {
+   "episode": 0,
+   "start_y": -4710.0,
+   "max_y": 806.6,
+   "final_y": -5532.0,
+   "route_s": 25107.8,
+   "coins": 3,
+   "decisions": 3969,
+   "end": "died"
+  },
+  {
+   "episode": 1,
+   "start_y": -4710.0,
+   "max_y": -307.4,
+   "final_y": -4710.0,
+   "route_s": 24608.0,
+   "coins": 2,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 2,
+   "start_y": -4710.0,
+   "max_y": 653.0,
+   "final_y": -4900.0,
+   "route_s": 25518.2,
+   "coins": 3,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 3,
+   "start_y": -4710.0,
+   "max_y": -1852.0,
+   "final_y": -4710.0,
+   "route_s": 15307.1,
+   "coins": 0,
+   "decisions": 5000,
+   "end": "horizon"
+  },
+  {
+   "episode": 4,
+   "start_y": -4710.0,
+   "max_y": -117.2,
+   "final_y": -2430.0,
+   "route_s": 23668.7,
+   "coins": 0,
+   "decisions": 5000,
+   "end": "horizon"
+  }
+ ]
+}
