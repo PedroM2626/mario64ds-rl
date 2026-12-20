@@ -591,10 +591,10 @@ To test whether self-generated Go-Explore frontier starts (no human demonstratio
 
 | Run (3 blocks, 0–360 min) | Best 5-ep probe (`k = 0`, median / max wp) | Best `noop(0..35)` (`--blank-initial-stack`, median / max wp) | Block-3 mean train `route_s` (max) | `dormant_frac` | Stars |
 |---|---|---|---|---|---|
-| `btr_ttc_frontier_ep` (`explore=0.15` episodic, `fall_drop=1500`) | `2.25M`: **184** / 188 (`1.5M`: 181 / **204**) | `2.75M`: **189.5** / **204** `[203, 203, 167, 75, 204, 64, 204, 176]` | 22,033 (26,304) | 0.000 | 0 |
-| `btr_ttc_surgical` (`explore=0.0`, `fall_drop=650`) | `1.75M`: **176** / 176 (`750k`: 174 / 176) | `1M`: **176.0** / 177 (`1.75M`: 165.0 / 176) | 21,572 (24,880) | 0.000 | 0 |
+| `btr_ttc_frontier_ep` (`explore=0.15` episodic, `fall_drop=1500`) | `3.25M`: **204** / **205** `[174, 182, 204, 204, 205]` (0 died) | `2.75M`: **189.5** / **204** `[203, 203, 167, 75, 204, 64, 204, 176]` | 22,033 (26,304) | 0.000 | 0 |
+| `btr_ttc_surgical` (`explore=0.0`, `fall_drop=650`) | `1.75M` / `final (1.805M)`: **176** / 176 | `1M`: **176.0** / 177 (`final`: 175.0 / **182** at `k=35`) | 21,572 (24,880) | 0.000 | 0 |
 
-**Outcome:** neither frontier run crossed the **204–210 wp** barrier (0 stars in both). Unlike earlier `s9` fine-tunes, `LayerNorm` + 50/50 mixing prevented catastrophic forgetting of the full-start ascent (`dormant_frac = 0.000` throughout both runs, `noop` median 189.5 wp in `btr_ttc_frontier_ep`). Tightening `--fall-drop` to `650` and removing the curiosity bonus (`btr_ttc_surgical`) regressed the ceiling from 204 wp to 176–177 wp (mirroring the earlier `--fall-drop 800` regression in `btr_ttc_s7`). Both training states remain saved locally.
+**Outcome:** neither frontier run crossed the **204–210 wp** barrier (0 stars in both; `btr_ttc_frontier_ep` final probes at `3.0M` and `3.25M` scored 168 and **204** median wp with 0 deaths at `3.25M`, and `btr_ttc_surgical` at stop `1,805,460` scored 176 median wp / 175.0 `noop` median). Unlike earlier `s9` fine-tunes, `LayerNorm` + 50/50 mixing prevented catastrophic forgetting of the full-start ascent (`dormant_frac = 0.000` throughout both runs). Tightening `--fall-drop` to `650` and removing the curiosity bonus (`btr_ttc_surgical`) regressed the ceiling from 204–205 wp to 176–182 wp (mirroring the earlier `--fall-drop 800` regression in `btr_ttc_s7`). Both training states remain saved locally.
 
 ```powershell
 # Phase 2 command (resumes from saved state):
