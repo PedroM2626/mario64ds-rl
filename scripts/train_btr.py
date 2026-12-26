@@ -36,14 +36,15 @@ TTC_ROUTE = "config/routes/ttc_human_v1.json"
 def ref_env_kwargs(track, respawn_jump=2000.0, ds3_fall_speed=140.0, goal_reward=0.0, action_set="ref10",
                    waypoint_reward=1.0, ttc_star_reward=100.0, stall_steps=0, fall_drop=0.0, start_states=None,
                    full_start_prob=1.0, start_stall_steps=0, route_mode="waypoint",
-                   explore_bonus=0.0, explore_cell=200.0, explore_episodic=False, noop_max=0):
+                   explore_bonus=0.0, explore_cell=200.0, explore_episodic=False, noop_max=0,
+                   backend="desmume"):
     """Mario64DSEnv settings of the coin-only agent (everything but the coin counter pays nothing, unless
     goal_reward > 0: a one-time reward when the episode ends in the finish region)."""
     kw = dict(action_set=action_set, death_penalty=0.0, step_penalty=0.0, flow_weight=0.0,
               dist_reward_enabled=False, goal_reward=goal_reward, star_reward=0.0, ram_coin_reward=1.0,
               use_ram_death=True, black_screen_death=False, respawn_jump=respawn_jump,
               explore_bonus=explore_bonus, explore_cell=explore_cell, explore_episodic=explore_episodic,
-              noop_max=noop_max)
+              noop_max=noop_max, backend=backend)
     if track == "ds3":
         kw.update(fall_speed=ds3_fall_speed, fall_steps=15)
     if track == "ds8":
@@ -140,6 +141,8 @@ def main():
     ap.add_argument("--state-every", type=int, default=0, help="with --state-dir: steps between writes of the state (0 = only on pause and at the end)")
     ap.add_argument("--pause-file", default="", help="with --state-dir: when this file exists, write the state and exit with code 3")
     ap.add_argument("--device", default="cuda")
+    ap.add_argument("--backend", default="desmume", choices=["desmume", "melonds"],
+                    help="DS emulator backend: desmume (default, .ds* savestates) or melonds (x64 JIT, .melonds savestates)")
     args = ap.parse_args()
 
     from stable_baselines3.common.vec_env import SubprocVecEnv
@@ -162,7 +165,8 @@ def main():
                          fall_drop=args.fall_drop, start_states=start_states, full_start_prob=args.full_start_prob,
                          start_stall_steps=args.start_stall_steps, route_mode=args.route_mode,
                          explore_bonus=args.explore_bonus, explore_cell=args.explore_cell,
-                         explore_episodic=args.explore_episodic, noop_max=args.noop_max)
+                         explore_episodic=args.explore_episodic, noop_max=args.noop_max,
+                         backend=args.backend)
                          for i, t in enumerate(names)])
     n_actions = int(vec.action_space.n)
     n_old_actions = 10 if n_actions > 10 and args.action_set == "ref13" else n_actions   # ref13 extends ref10

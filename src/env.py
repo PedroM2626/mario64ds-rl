@@ -92,10 +92,15 @@ class Mario64DSEnv(gym.Env):
                  route_total_reward=500.0, waypoint_reward=1.0, stall_steps=0, fall_drop=0.0, start_states=None, full_start_prob=0.25, start_stall_steps=0,
                  death_rule="position", explore_bonus=0.0, explore_cell=400.0, explore_episodic=False,
                  ram_coin_reward=0.0, black_screen_death=True, goal_override=None,
-                 respawn_jump=0.0, fall_speed=0.0, fall_steps=15, noop_max=0):
+                 respawn_jump=0.0, fall_speed=0.0, fall_steps=15, noop_max=0,
+                 backend="desmume", disable_subscreen=True):
         super(Mario64DSEnv, self).__init__()
         if int(noop_max) < 0:
             raise ValueError(f"noop_max must be >= 0, got {noop_max!r}")
+        if backend not in ("desmume", "melonds"):
+            raise ValueError(f"unknown backend {backend!r}; choose 'desmume' or 'melonds'")
+        self.backend = backend
+        self.disable_subscreen = bool(disable_subscreen)
         self.noop_max = int(noop_max)
         self.last_noop_steps = 0
         if action_set not in ACTION_SETS:
@@ -214,12 +219,24 @@ class Mario64DSEnv(gym.Env):
 
         # Initialize Emulator
         try:
-            self.emu = DeSmuME()
-            self.emu.open(self.rom_path)
-            self.emu.savestate.load_file(self.state_path)
+            if self.backend == "melonds":
+                from src.melonds_backend import MelonDSEmulator, default_melonds_state_path
+                self.state_path = default_melonds_state_path(self.state_path)
+                self.current_start = self.state_path
+                self.emu = MelonDSEmulator(jit=True, threaded_renderer=False)
+                self.emu.open(self.rom_path)
+                self.emu.savestate.load_file(self.state_path)
+            else:
+                self.emu = DeSmuME()
+                self.emu.open(self.rom_path)
+                self.emu.volume_set(0)
+                if self.disable_subscreen:
+                    for layer in range(5):
+                        self.emu.gpu_set_layer_sub_enable_state(layer, False)
+                self.emu.savestate.load_file(self.state_path)
             self.has_emulator = True
         except Exception as e:
-            logger.error("failed to initialize emulator: %s", e)
+            logger.error("failed to initialize emulator (%s): %s", self.backend, e)
             self.has_emulator = False
             raise
 
@@ -278,26 +295,24 @@ class Mario64DSEnv(gym.Env):
             
         try:
             frame = self.emu.display_buffer_as_rgbx()
-            if isinstance(frame, (bytes, bytearray)):
+            if isinstance(frame, (bytes, bytearray, memoryview)):
                 frame = np.frombuffer(frame, dtype=np.uint8).reshape((384, 256, 4))
             else:
-                frame = np.array(frame, dtype=np.uint8).reshape((384, 256, 4))
-            # FIX (color bug): py-desmume display buffer is BGR(X), not RGBX
-            # as previously assumed — cv2.imwrite showed Mario as red and video
-            # (imageio, RGB) showed blue. With RGB2HSV on BGR data, hue rotates
-            # (H -> 120-H) and yellow mask [15-40] detected cyan features (H~90 -> 30)
-            # rather than coins (H~25 -> 95): coin reward was broken historically.
+                frame = np.asarray(frame, dtype=np.uint8).reshape((384, 256, 4))
+            # FIX (color bug): py-desmume and melondsds_libretro display buffers are
+            # BGR(X), not RGBX. Using BGR2GRAY directly avoids an unnecessary RGB copy
+            # when HSV coin detection is disabled (default).
+            if not self.coin_reward_enabled:
+                gray = cv2.cvtColor(frame[:192, :, :3], cv2.COLOR_BGR2GRAY)
+                self.last_top_screen_gray = gray
+                resized = cv2.resize(gray, (84, 84), interpolation=cv2.INTER_AREA)
+                self.last_coin_reward = 0.0
+                return np.expand_dims(resized, axis=-1)
+
             top_screen = frame[:192, :, [2, 1, 0]]  # BGR -> RGB
-            
             gray = cv2.cvtColor(top_screen, cv2.COLOR_RGB2GRAY)
             self.last_top_screen_gray = gray.copy()
             resized = cv2.resize(gray, (84, 84), interpolation=cv2.INTER_AREA)
-
-            # Coin Tracking via HSV — only if enabled (disabled by default due
-            # to checkered floor / flower wall detection).
-            if not self.coin_reward_enabled:
-                self.last_coin_reward = 0.0
-                return np.expand_dims(resized, axis=-1)
 
             hsv = cv2.cvtColor(top_screen, cv2.COLOR_RGB2HSV)
             # Yellow/Gold coins in Mario 64 DS

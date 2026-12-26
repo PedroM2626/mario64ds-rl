@@ -19,6 +19,8 @@ data/*.ds*
 data/*.dst
 data/*.dsv
 data/*.sav
+data/*.melonds
+data/cores/
 data/Desmume/
 # World-model generated artifacts (large, reproducible via collect_data / train)
 data/wm_buffer*.pkl
