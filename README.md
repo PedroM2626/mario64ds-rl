@@ -598,25 +598,27 @@ To test whether self-generated Go-Explore frontier starts (no human demonstratio
 
 ### Optional melonDS DS (`x64` JIT) emulator backend (2026-12-26)
 
-`py-desmume 0.0.9` is compiled with `CPU mode: Interpreter`. To support faster x64-JIT emulation without C++ compilation or external BIOS files, `src/melonds_backend.py` (ported from `mario-ds`) wraps the official `melondsds_libretro.dll` (melonDS DS 1.4.0, FreeBIOS, zero-copy 4 MiB ARM9 RAM, native `BGRX` framebuffer, in-memory `retro_unserialize` resets) behind the same `DeSmuME` duck-type interface (`--backend melonds` in `scripts/train_btr.py` and `Mario64DSEnv`). On `desmume`, `Mario64DSEnv` also mutes audio (`volume_set(0)`), disables the unused sub-screen layers (`disable_subscreen=True`), and converts `BGR2GRAY` directly from the zero-copy framebuffer.
+`py-desmume 0.0.9` is compiled with `CPU mode: Interpreter`. `src/melonds_backend.py` (ported from `mario-ds`) wraps the official `melondsds_libretro.dll` (melonDS DS 1.4.0, FreeBIOS, zero-copy 4 MiB ARM9 RAM, native `BGRX` framebuffer, in-memory `retro_unserialize` resets, raw 8 KiB `.sav` loading) behind the same `DeSmuME` duck-type interface (`--backend melonds` in `scripts/train_btr.py` and `Mario64DSEnv`). On `desmume`, `Mario64DSEnv` also mutes audio (`volume_set(0)`), disables the unused sub-screen layers (`disable_subscreen=True`), and converts `BGR2GRAY` directly from the zero-copy framebuffer.
 
-**Controlled benchmark (`tools/bench_emulators.py`, `frameskip=4`, `results/emulator_benchmark.json`):**
+**Generating native `.melonds` savestates (`tools/build_melonds_states.py`):**
+DeSmuME `.ds1`–`.ds9` savestates are not binary-compatible with melonDS. `tools/build_melonds_states.py` builds native `<rom>.ds{1,2,3,8,9}.melonds` savestates directly inside `melonDS DS` from the local ROM and 70-star battery save (auto-extracting the raw 8 KiB `.sav` from `data/Desmume/Battery/*.dsv`), using SM64DS's own native level loader and restoring the original ARM9 opcodes before saving. All five tracks (`ds1` cid=11, `ds2` cid=5, `ds3` cid=3, `ds8` cid=14 at exact `[1470.0, -4710.0, 128.0]`, `ds9` cid=14 at exact `[2342.5, 6885.7, 2351.1]`) pass `Mario64DSEnv(backend="melonds")` reset, RAM verification, and stepping.
+
+**Controlled 3D benchmark on `ds8` vs `ds8.melonds` (`tools/bench_emulators.py`, `frameskip=4`, `results/emulator_benchmark.json`):**
 - **DeSmuME sub-screen-off parity:** **EXACT** bit-for-bit `obs_sha256` and `pos_3d` parity against `disable_subscreen=False` over 31 decisions on `ds8` (until death).
-- **Throughput (1w = 200 steps; 4w/8w = 120 steps/worker in `SubprocVecEnv`):**
+- **Throughput in the real 3D Tick Tock Clock scene (1w = 200 steps; 4w/8w = 120 steps/worker in `SubprocVecEnv`):**
 
 | Configuration | Workers | Steps/s | Game FPS | Speedup vs DeSmuME (same workers) |
 |---|---:|---:|---:|---:|
-| `desmume_baseline_1w` (`ds8`, sub-screen on) | 1 | 22.46 | 89.84 | 1.00× |
-| `desmume_opt_1w` (`ds8`, sub-screen off) | 1 | 20.49 | 81.98 | 0.91× (within noise) |
-| `melonds_1w` (x64 JIT, cold-boot ROM) | 1 | 29.35 | 117.41 | **1.31×** |
-| `desmume_opt_4w` (`ds8`) | 4 | 59.96 | 239.86 | 1.00× |
-| `melonds_4w` (x64 JIT, cold-boot ROM) | 4 | 102.07 | 408.28 | **1.70×** |
-| `desmume_opt_8w` (`ds8`) | 8 | 102.83 | 411.32 | 1.00× |
-| **`melonds_8w`** (x64 JIT, cold-boot ROM) | 8 | **172.95** | **691.79** | **1.68×** |
+| `desmume_baseline_1w` (`ds8`, sub-screen on) | 1 | 19.88 | 79.53 | 1.00× |
+| `desmume_opt_1w` (`ds8`, sub-screen off) | 1 | 22.54 | 90.17 | **1.13×** |
+| `melonds_1w` (`ds8.melonds`, x64 JIT) | 1 | 25.00 | 99.99 | **1.26×** (1.11× vs opt) |
+| **`desmume_opt_4w`** (`ds8`) | 4 | **117.74** | **470.96** | 1.00× |
+| `melonds_4w` (`ds8.melonds`, x64 JIT) | 4 | 35.74 | 142.97 | 0.30× |
+| **`desmume_opt_8w`** (`ds8`) | 8 | **152.98** | **611.90** | 1.00× |
+| `melonds_8w` (`ds8.melonds`, x64 JIT) | 8 | 86.90 | 347.59 | 0.57× |
 
-**Caveats:**
-1. **Savestate incompatibility:** DeSmuME `.ds1`–`.ds9` savestates cannot be loaded by melonDS (and `.ds8` does not embed a populated 8 KB EEPROM `.sav`). Running a course in `--backend melonds` requires a `.melonds` savestate (`<state_path>.melonds`, e.g. recorded from a 70-star `.sav` via `MelonDSEmulator.open(rom_path, save_path=...)`).
-2. **Scene confound in the benchmark above:** because no in-course `.melonds` savestate exists yet, `melonds_*` was timed on a cold-boot SM64DS ROM state (12 non-zero top-screen RGB values) rather than inside `ds8` 3D Tick Tock Clock, and cross-emulator 3D gameplay parity on SM64DS has not yet been measured. Keep `--backend desmume` for canonical evaluation of all existing checkpoints.
+**Empirical conclusion (3D vs 2D):**
+Unlike 2D `mario-ds` (where CPU emulation dominates and melonDS x64 JIT wins at all worker counts), SM64DS is dominated by 3D software rasterization. On `ds8` (Tick Tock Clock), `melonDS DS` is faster at 1 worker (`25.00` vs `22.54` / `19.88` steps/s), but DeSmuME with `disable_subscreen=True` scales better at 4–8 parallel workers (`152.98` vs `86.90` steps/s) because DeSmuME's `SoftRasterizer` is faster under multi-process 3D load and avoids melonDS's 19.2 MB `retro_unserialize` reset overhead. Keep `--backend desmume` (with `disable_subscreen=True`, now enabled by default) as the primary training and canonical evaluation backend; use `--backend melonds` for single-worker workloads or cross-emulator verification.
 
 ```powershell
 # Phase 2 command (resumes from saved state):

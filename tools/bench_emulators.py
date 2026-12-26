@@ -163,10 +163,21 @@ def main():
         return
 
     from src.envs import savestate_path
+    from src.melonds_backend import default_melonds_state_path
     ds8 = savestate_path("ds8")
-    melon_state = os.path.join(ROOT_DIR, "scratch", "bench_sm64ds.melonds")
-    top_nz = _make_melonds_boot_state(melon_state)
-    print(f"Created melonDS cold-boot SM64DS state ({top_nz} non-zero top-screen RGB values)", flush=True)
+    ds8_melon = default_melonds_state_path(ds8)
+    cleanup_melon = False
+    if os.path.exists(ds8_melon):
+        melon_state = ds8_melon
+        melon_scene = "ds8.melonds"
+        top_nz = None
+        print(f"Using real 3D Tick Tock Clock melonDS state: {melon_state}", flush=True)
+    else:
+        melon_state = os.path.join(ROOT_DIR, "scratch", "bench_sm64ds.melonds")
+        melon_scene = "cold_boot_fallback"
+        top_nz = _make_melonds_boot_state(melon_state)
+        cleanup_melon = True
+        print(f"Created melonDS cold-boot SM64DS state ({top_nz} non-zero top-screen RGB values)", flush=True)
 
     # 1. Bit-exact DeSmuME parity: disable_subscreen=False vs True
     p_base = _run_sub("parity", "0", "80")
@@ -190,7 +201,7 @@ def main():
         results[name] = res
         print(f"{name:22s}: {res['steps_per_sec']:7.2f} steps/s ({res['game_fps']:7.2f} game-fps)", flush=True)
 
-    if os.path.exists(melon_state):
+    if cleanup_melon and os.path.exists(melon_state):
         os.remove(melon_state)
 
     payload = {
@@ -198,6 +209,7 @@ def main():
         "platform": platform.platform(),
         "python": platform.python_version(),
         "frameskip": 4,
+        "melonds_scene": melon_scene,
         "melonds_boot_top_nonzero": top_nz,
         "desmume_subscreen_parity": {"exact": parity_ok, "baseline": p_base, "optimized": p_opt},
         "benchmarks": results,

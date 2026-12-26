@@ -1,9 +1,10 @@
 {
-  "timestamp": "2026-12-26T10:48:02",
+  "timestamp": "2026-12-26T11:32:17",
   "platform": "Windows-10-10.0.26300-SP0",
   "python": "3.11.9",
   "frameskip": 4,
-  "melonds_boot_top_nonzero": 12,
+  "melonds_scene": "ds8.melonds",
+  "melonds_boot_top_nonzero": null,
   "desmume_subscreen_parity": {
     "exact": true,
     "baseline": {
@@ -29,51 +30,51 @@
     "desmume_baseline_1w": {
       "workers": 1,
       "steps": 200,
-      "seconds": 8.905,
-      "steps_per_sec": 22.46,
-      "game_fps": 89.84
+      "seconds": 10.06,
+      "steps_per_sec": 19.88,
+      "game_fps": 79.53
     },
     "desmume_opt_1w": {
       "workers": 1,
       "steps": 200,
-      "seconds": 9.759,
-      "steps_per_sec": 20.49,
-      "game_fps": 81.98
+      "seconds": 8.872,
+      "steps_per_sec": 22.54,
+      "game_fps": 90.17
     },
     "melonds_1w": {
       "workers": 1,
       "steps": 200,
-      "seconds": 6.814,
-      "steps_per_sec": 29.35,
-      "game_fps": 117.41
+      "seconds": 8.001,
+      "steps_per_sec": 25.0,
+      "game_fps": 99.99
     },
     "desmume_opt_4w": {
       "workers": 4,
       "steps": 480,
-      "seconds": 8.005,
-      "steps_per_sec": 59.96,
-      "game_fps": 239.86
+      "seconds": 4.077,
+      "steps_per_sec": 117.74,
+      "game_fps": 470.96
     },
     "melonds_4w": {
       "workers": 4,
       "steps": 480,
-      "seconds": 4.703,
-      "steps_per_sec": 102.07,
-      "game_fps": 408.28
+      "seconds": 13.429,
+      "steps_per_sec": 35.74,
+      "game_fps": 142.97
     },
     "desmume_opt_8w": {
       "workers": 8,
       "steps": 960,
-      "seconds": 9.336,
-      "steps_per_sec": 102.83,
-      "game_fps": 411.32
+      "seconds": 6.276,
+      "steps_per_sec": 152.98,
+      "game_fps": 611.9
     },
     "melonds_8w": {
       "workers": 8,
       "steps": 960,
-      "seconds": 5.551,
-      "steps_per_sec": 172.95,
-      "game_fps": 691.79
+      "seconds": 11.047,
+      "steps_per_sec": 86.9,
+      "game_fps": 347.59
     }
   }
 }

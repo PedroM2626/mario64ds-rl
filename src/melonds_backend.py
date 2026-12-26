@@ -432,7 +432,6 @@ class MelonDSEmulator:
                 with open(save_path, "rb") as f:
                     sbytes = f.read(sram_size)
                 ctypes.memmove(sram_ptr, sbytes, len(sbytes))
-                self._lib.retro_reset()
         ram_ptr = self._lib.retro_get_memory_data(_MEM_SYSTEM_RAM)
         ram_size = self._lib.retro_get_memory_size(_MEM_SYSTEM_RAM)
         if not ram_ptr or ram_size < RAM_SIZE:
